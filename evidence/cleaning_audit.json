@@ -1,0 +1,192 @@
+{
+  "profile": "t4_kaggle",
+  "timestamp_utc": "2026-12-03T13:57:47Z",
+  "seed": 42,
+  "missing_pdfs": [
+    "uncefact_rec18",
+    "uncefact_bsp_brs"
+  ],
+  "total_docs_raw": 11,
+  "total_pages_raw": 735,
+  "stages": {
+    "normalization": {
+      "docs_before": 11,
+      "docs_after": 11,
+      "docs_dropped": 0,
+      "pages_before": 735,
+      "pages_after": 716,
+      "pages_dropped": 19
+    },
+    "length_filter": {
+      "docs_before": 11,
+      "docs_after": 11,
+      "docs_dropped": 0,
+      "pages_before": 716,
+      "pages_after": 692,
+      "pages_dropped": 24,
+      "min_page_words": 50,
+      "min_doc_words": 300
+    },
+    "deduplication": {
+      "docs_before": 11,
+      "docs_after": 11,
+      "docs_dropped": 0,
+      "pages_before": 692,
+      "pages_after": 692,
+      "pages_dropped": 0,
+      "ngram_size": 5,
+      "jaccard_threshold": 0.85,
+      "exact_sha256_dropped": 0,
+      "near_jaccard_dropped": 0
+    },
+    "language_filter": {
+      "docs_before": 11,
+      "docs_after": 11,
+      "docs_dropped": 0,
+      "pages_before": 692,
+      "pages_after": 688,
+      "pages_dropped": 4,
+      "langdetect_seed": 42
+    }
+  },
+  "highest_impact_stage": "length_filter",
+  "total_retained_docs": 11,
+  "total_retained_pages": 688,
+  "total_retained_words": 309390,
+  "min_cleaned_pages_threshold": 300,
+  "gate_pass": true,
+  "per_doc_summary": [
+    {
+      "doc_id": "ascm_scor_ds_2025",
+      "source_portal": "ascm_scor",
+      "raw_pages": 18,
+      "after_norm_pages": 17,
+      "after_length_pages": 14,
+      "after_dedup_pages": 14,
+      "retained_pages": 14,
+      "retained_chars": 25402,
+      "retained_words": 3726,
+      "status": "retained"
+    },
+    {
+      "doc_id": "ascm_scor_ds_quick_ref",
+      "source_portal": "ascm_scor",
+      "raw_pages": 5,
+      "after_norm_pages": 5,
+      "after_length_pages": 4,
+      "after_dedup_pages": 4,
+      "retained_pages": 4,
+      "retained_chars": 26772,
+      "retained_words": 3694,
+      "status": "retained"
+    },
+    {
+      "doc_id": "doe_gfr2017_jan2026",
+      "source_portal": "india_doe_gem",
+      "raw_pages": 175,
+      "after_norm_pages": 175,
+      "after_length_pages": 167,
+      "after_dedup_pages": 167,
+      "retained_pages": 167,
+      "retained_chars": 504781,
+      "retained_words": 78952,
+      "status": "retained"
+    },
+    {
+      "doc_id": "doe_goods_manual_2024",
+      "source_portal": "india_doe_gem",
+      "raw_pages": 392,
+      "after_norm_pages": 375,
+      "after_length_pages": 369,
+      "after_dedup_pages": 369,
+      "retained_pages": 368,
+      "retained_chars": 1155186,
+      "retained_words": 179160,
+      "status": "retained"
+    },
+    {
+      "doc_id": "gs1_gtc_compliance_criteria",
+      "source_portal": "gs1",
+      "raw_pages": 61,
+      "after_norm_pages": 61,
+      "after_length_pages": 60,
+      "after_dedup_pages": 60,
+      "retained_pages": 57,
+      "retained_chars": 129152,
+      "retained_words": 19226,
+      "status": "retained"
+    },
+    {
+      "doc_id": "gs1_gts_i2",
+      "source_portal": "gs1",
+      "raw_pages": 58,
+      "after_norm_pages": 58,
+      "after_length_pages": 56,
+      "after_dedup_pages": 56,
+      "retained_pages": 56,
+      "retained_chars": 127292,
+      "retained_words": 18756,
+      "status": "retained"
+    },
+    {
+      "doc_id": "iso9001_how_to_use_it",
+      "source_portal": "iso_9001",
+      "raw_pages": 12,
+      "after_norm_pages": 11,
+      "after_length_pages": 8,
+      "after_dedup_pages": 8,
+      "retained_pages": 8,
+      "retained_chars": 7717,
+      "retained_words": 1241,
+      "status": "retained"
+    },
+    {
+      "doc_id": "iso_apg_external_providers",
+      "source_portal": "iso_9001",
+      "raw_pages": 3,
+      "after_norm_pages": 3,
+      "after_length_pages": 3,
+      "after_dedup_pages": 3,
+      "retained_pages": 3,
+      "retained_chars": 6778,
+      "retained_words": 979,
+      "status": "retained"
+    },
+    {
+      "doc_id": "iso_apg_internal_audits",
+      "source_portal": "iso_9001",
+      "raw_pages": 4,
+      "after_norm_pages": 4,
+      "after_length_pages": 4,
+      "after_dedup_pages": 4,
+      "retained_pages": 4,
+      "retained_chars": 9793,
+      "retained_words": 1380,
+      "status": "retained"
+    },
+    {
+      "doc_id": "iso_apg_measurement_traceability",
+      "source_portal": "iso_9001",
+      "raw_pages": 2,
+      "after_norm_pages": 2,
+      "after_length_pages": 2,
+      "after_dedup_pages": 2,
+      "retained_pages": 2,
+      "retained_chars": 4595,
+      "retained_words": 643,
+      "status": "retained"
+    },
+    {
+      "doc_id": "iso_apg_review_nonconformity",
+      "source_portal": "iso_9001",
+      "raw_pages": 5,
+      "after_norm_pages": 5,
+      "after_length_pages": 5,
+      "after_dedup_pages": 5,
+      "retained_pages": 5,
+      "retained_chars": 11267,
+      "retained_words": 1633,
+      "status": "retained"
+    }
+  ]
+}

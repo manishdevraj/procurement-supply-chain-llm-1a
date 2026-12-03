@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import csv
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -225,16 +226,100 @@ def test_step_stubs_syntax_and_profile_cli() -> None:
 # =============================================================================
 
 
-@pytest.mark.skip(reason="Enabled by Worker 1 (feat/step1-extract-clean)")
 def test_gate_min_300_cleaned_pages() -> None:
-    """Gate 4: Verify cleaned corpus in domain_corpus/ meets >= 300 PDF pages."""
-    raise NotImplementedError("To be enabled by Worker 1 after Step 1 corpus cleaning.")
+    """Gate 4: Verify cleaned corpus in domain_corpus/ meets >= 300 PDF pages and logs all 4 filters."""
+    cfg = load_run_config()
+    min_pages = int(cfg["thresholds"]["min_cleaned_pages"])
+
+    audit_path = REPO_ROOT / "evidence" / "cleaning_audit.json"
+    funnel_path = REPO_ROOT / "evidence" / "cleaning_retention_curve.png"
+    summary_csv_path = REPO_ROOT / "evidence" / "step1_cleaning_summary.csv"
+    corpus_dir = REPO_ROOT / "domain_corpus"
+
+    assert audit_path.is_file(), f"Missing Step 1 cleaning audit: {audit_path}"
+    assert funnel_path.is_file() and funnel_path.stat().st_size > 0, (
+        f"Missing or empty retention funnel chart: {funnel_path}"
+    )
+    assert summary_csv_path.is_file(), f"Missing Step 1 summary CSV: {summary_csv_path}"
+
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert audit["total_retained_pages"] >= min_pages, (
+        f"Retained pages ({audit['total_retained_pages']}) < required {min_pages}"
+    )
+    assert audit["gate_pass"] is True
+
+    # Verify all 4 filters logged both doc counts and page counts before/after
+    for stage_name in ("normalization", "length_filter", "deduplication", "language_filter"):
+        assert stage_name in audit["stages"], f"Missing stage '{stage_name}' in cleaning_audit.json"
+        stage = audit["stages"][stage_name]
+        for key in (
+            "docs_before",
+            "docs_after",
+            "docs_dropped",
+            "pages_before",
+            "pages_after",
+            "pages_dropped",
+        ):
+            assert key in stage, f"Missing '{key}' in stage '{stage_name}'"
+            assert stage[key] >= 0
+
+    assert audit["highest_impact_stage"] in audit["stages"]
+
+    # Verify non-empty domain_corpus/*.txt files match retained doc count
+    txt_files = sorted(corpus_dir.glob("*.txt"))
+    assert len(txt_files) == audit["total_retained_docs"]
+    assert len(txt_files) > 0
+    for txt_file in txt_files:
+        content = txt_file.read_text(encoding="utf-8").strip()
+        assert len(content) > 0, f"Empty cleaned corpus file: {txt_file}"
 
 
-@pytest.mark.skip(reason="Enabled by Worker 2 (feat/step2-tokenize-pack)")
 def test_gate_zero_train_eval_doc_overlap() -> None:
-    """Gate 2: Verify whole-document split before packing has zero train/eval doc ID overlap."""
-    raise NotImplementedError("To be enabled by Worker 2 after Step 2 document-level split.")
+    """Gate 2: Verify whole-document stratified split before packing has zero train/eval doc overlap."""
+    split_path = REPO_ROOT / "evidence" / "split_manifest.json"
+    stats_path = REPO_ROOT / "evidence" / "token_stats.json"
+
+    assert split_path.is_file(), f"Missing Step 2 split manifest: {split_path}"
+    assert stats_path.is_file(), f"Missing Step 2 token stats: {stats_path}"
+
+    split_manifest = json.loads(split_path.read_text(encoding="utf-8"))
+    token_stats = json.loads(stats_path.read_text(encoding="utf-8"))
+
+    train_docs = set(split_manifest["train_docs"])
+    eval_docs = set(split_manifest["eval_docs"])
+    assert len(train_docs) > 0, "train_docs must be non-empty"
+    assert len(eval_docs) >= 1, "eval_docs must contain at least 1 held-out document"
+    assert train_docs.isdisjoint(eval_docs), (
+        f"Data leakage: overlapping docs between train and eval: {train_docs & eval_docs}"
+    )
+    assert split_manifest["overlap_doc_ids"] == []
+    assert split_manifest["stratification_key"] == "source_portal"
+
+    # Verify token stats completeness and BOS/EOS documentation
+    assert token_stats["total_tokens"] > 0
+    assert token_stats["packed_train_sequences"] > 0
+    assert token_stats["packed_eval_sequences"] > 0
+    assert token_stats["tokenizer_vocab_size"] > 0
+    assert token_stats["eos_token_id"] is not None
+    assert token_stats["bos_token_id"] is not None
+    assert isinstance(token_stats["bos_fallback_note"], str) and token_stats["bos_fallback_note"]
+    for stat_key in ("avg_doc_tokens", "median_doc_tokens", "p95_doc_tokens"):
+        assert token_stats[stat_key] > 0
+    assert "total" in token_stats["dropped_tail_tokens"]
+
+    # When running locally where git-ignored Parquet files exist, verify exact sequence shapes
+    packed_train = REPO_ROOT / "data" / "packed_train.parquet"
+    packed_eval = REPO_ROOT / "data" / "packed_eval.parquet"
+    if packed_train.is_file() and packed_eval.is_file():
+        import pandas as pd
+
+        block_size = int(token_stats["block_size"])
+        df_train = pd.read_parquet(packed_train)
+        df_eval = pd.read_parquet(packed_eval)
+        assert len(df_train) == token_stats["packed_train_sequences"]
+        assert len(df_eval) == token_stats["packed_eval_sequences"]
+        assert all(len(row) == block_size for row in df_train["input_ids"])
+        assert all(len(row) == block_size for row in df_eval["input_ids"])
 
 
 @pytest.mark.skip(reason="Enabled by Worker 3 (feat/step3-audit-baseline)")

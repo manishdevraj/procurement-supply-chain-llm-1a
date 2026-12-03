@@ -94,6 +94,67 @@ All implementation follows `.agent/workflows/runworkflow.md` and `.agent/rules/a
 
 ---
 
+## What a Member Needs to Do Before Raising a PR
+
+Teammates **do not** need to run an AI Planner/Worker/Verifier prompt to edit a branch or open a Pull Request—any member can edit code/docs manually on their feature branch (`feat/*`) and open a PR into `main`. However, because `main` is protected by **GitHub Branch Protection** + the **`P-W-V PR Verifier`** GitHub Action, every PR **must** pass all automated deterministic checks, `pytest`, the Gemini verifier, and `1` teammate review before GitHub allows merging.
+
+Run these exact steps on your feature branch before opening (or updating) a PR:
+
+### 1. Sync Your Feature Branch with Latest `main`
+Branch protection requires your branch to be up to date with `main`:
+```bash
+git fetch origin
+git checkout feat/<your-branch>
+git merge origin/main
+```
+
+### 2. Verify Git Hygiene (No Secrets, Raw PDFs, Parquets, or Weights)
+Confirm `.env`, `data/raw_pdfs/*.pdf`, `data/*.parquet`, `checkpoints/`, and model binaries (`*.safetensors`, `*.bin`, `*.pt`, `*.ckpt`) are **not** staged:
+```bash
+git status
+```
+Committed deliverables that **should** be included when updated: `domain_corpus/*.txt`, `data/pdf_manifest.csv`, `data/instruction_dataset.jsonl`, `data/instruction_metadata.jsonl`, `evidence/**`.
+
+### 3. Run Automated Rubric & Sanity Tests (`pytest`)
+Un-skip/update any tests in `tests/test_pipeline_checks.py` for your branch scope (see `PLAN.md`), then run:
+```bash
+pytest tests/test_pipeline_checks.py -v | tee evidence/pytest_latest.log
+```
+All active tests must **PASS** (0 failures, 0 errors).
+
+### 4. Run Deterministic Security & Boundary Checks (Works Even Without an API Key)
+Always runs locally in ~1 second with zero API cost—catches secret leaks, tracked `.env`, forbidden artifacts, hardcoded `bf16=True`, tokenizer mutations, and pytest failures:
+```bash
+python scripts/agent_team_reviewer.py \
+  --mode ci-verify \
+  --base origin/main \
+  --pytest-log evidence/pytest_latest.log \
+  --deterministic-only
+```
+
+### 5. (Recommended) Run Full Local Pre-PR Gemini Audit Before Pushing
+If you have `GEMINI_API_KEY` set in your local `.env`, pre-check the exact verifier that GitHub Actions will run (or use `--mode full` for a 3-stage Planner → Worker → Verifier review):
+```bash
+python scripts/agent_team_reviewer.py \
+  --mode ci-verify \
+  --base origin/main \
+  --pytest-log evidence/pytest_latest.log
+```
+Confirm `evidence/VERIFICATION_REPORT.md` reports `Verdict: APPROVE` (exit code `0`).
+
+### 6. Commit, Push & Open the Pull Request
+```bash
+git add <your-files>
+git commit -m "feat(<scope>): concise summary of your change"
+git push origin feat/<your-branch>
+```
+Then open a Pull Request into `main` on GitHub:
+- GitHub Actions automatically runs **`P-W-V PR Verifier`** and posts `VERIFICATION_REPORT.md` as a PR comment.
+- Fix any `REJECT` findings on your branch and push again—the check re-runs automatically.
+- Once **`P-W-V PR Verifier`** is green and `1` teammate approves the PR, merge into `main`.
+
+---
+
 ## Execution Pipeline: Pre-BITS (Kaggle T4) → BITS (A100/T4)
 
 Every step script accepts `--profile` (`t4_kaggle` or `a100_bits`) and reads all hyperparameters, thresholds, and locked prompts from `configs/run_config.yaml`.
