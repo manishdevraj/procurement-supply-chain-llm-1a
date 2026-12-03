@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Stage 3 Verifier — Gemini-powered Agent Team Reviewer for Assignment 1A (Variant 6).
 
-Collects the git diff against ``--base``, enumerates committed/generated artifacts in
-``evidence/``, loads workspace rubric gates from ``.agent/rules/assignment_gates.md``,
-and optionally ingests a ``--pytest-log`` file. Sends a structured audit prompt via the
-modern ``google-genai`` SDK (primary: ``gemini-3.8-flash``, fallback:
-``gemini-3.5-flash-lite``) returning strict JSON, writes ``evidence/VERIFICATION_REPORT.md``,
-and exits 0 on APPROVE or 1 on REJECT/error.
+Loads role-based Google AI Studio model settings from ``configs/agent_models.yaml``
+(supporting ``--role planner_audit | worker_diff_check | verifier_gate``), reads
+``GEMINI_API_KEY`` via ``python-dotenv``, collects ``git diff <base>...HEAD``,
+enumerates ``evidence/``, reads ``.agent/rules/assignment_gates.md``, and optionally
+ingests a ``--pytest-log`` file. Calls the modern ``google-genai`` SDK with automatic
+fallback from ``primary_model`` to ``fallback_model``, writes
+``evidence/VERIFICATION_REPORT.md``, and exits 0 on APPROVE or 1 on REJECT/error.
 """
 
 from __future__ import annotations
@@ -18,15 +19,20 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, Sequence
+from typing import Any, Literal, Sequence
 
+import yaml
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
 PRIMARY_MODEL = "gemini-3.8-flash"
 FALLBACK_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_TEMPERATURE = 0.0
 
 DEFAULT_BASE_BRANCH = "main"
+DEFAULT_ROLE = "verifier_gate"
+VALID_REVIEWER_ROLES = ("planner_audit", "worker_diff_check", "verifier_gate")
+DEFAULT_MODELS_CONFIG_PATH = Path("configs/agent_models.yaml")
 DEFAULT_RULES_PATH = Path(".agent/rules/assignment_gates.md")
 DEFAULT_EVIDENCE_DIR = Path("evidence")
 DEFAULT_OUTPUT_PATH = Path("evidence/VERIFICATION_REPORT.md")
@@ -60,6 +66,38 @@ class ReviewVerdict(BaseModel):
         description="List of concrete blocking issues that must be resolved before merge.",
     )
     summary: str = Field(..., description="Executive summary of the verification audit.")
+
+
+def load_role_model_config(
+    models_config_path: Path,
+    role: str,
+) -> dict[str, Any]:
+    """Load API env var name and role-specific model parameters from agent_models.yaml."""
+    if not models_config_path.is_file():
+        raise FileNotFoundError(
+            f"Agent models config not found at '{models_config_path}'. "
+            "Expected configs/agent_models.yaml."
+        )
+
+    with models_config_path.open("r", encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh) or {}
+
+    roles = cfg.get("roles")
+    if not isinstance(roles, dict) or role not in roles:
+        available = ", ".join(sorted(roles.keys())) if isinstance(roles, dict) else "(none)"
+        raise KeyError(
+            f"Role '{role}' not found in '{models_config_path}'. Available roles: {available}"
+        )
+
+    role_cfg = roles[role]
+    return {
+        "api_key_env": str(cfg.get("api_key_env", "GEMINI_API_KEY")),
+        "role": role,
+        "primary_model": str(role_cfg.get("primary_model", PRIMARY_MODEL)),
+        "fallback_model": str(role_cfg.get("fallback_model", FALLBACK_MODEL)),
+        "temperature": float(role_cfg.get("temperature", DEFAULT_TEMPERATURE)),
+        "purpose": str(role_cfg.get("purpose", "")),
+    }
 
 
 def run_git_command(args: list[str], cwd: Path) -> tuple[int, str, str]:
@@ -140,13 +178,16 @@ def build_audit_prompt(
     git_ctx: dict[str, str],
     evidence_files: list[str],
     pytest_log: str | None,
+    role: str = DEFAULT_ROLE,
+    role_purpose: str = "",
 ) -> str:
     """Construct the structured audit prompt for Gemini verification."""
     evidence_block = "\n".join(f"- {item}" for item in evidence_files) or "- (none)"
     pytest_block = pytest_log if pytest_log is not None else "(No --pytest-log supplied)"
+    purpose_line = f"Role Purpose: {role_purpose}\n" if role_purpose else ""
 
-    return f"""You are the Principal AI Systems Verifier for BITS Pilani Assignment 1A (Variant 6: Procurement & Supply Chain Intelligence Assistant — CPT + QLoRA SFT).
-
+    return f"""You are the Principal AI Systems Reviewer acting in role '{role}' for BITS Pilani Assignment 1A (Variant 6: Procurement & Supply Chain Intelligence Assistant — CPT + QLoRA SFT).
+{purpose_line}
 Audit the proposed branch changes strictly against the Workspace Rules & Rubric Gates below.
 Be rigorous, evidence-driven, and conservative:
 - Mark a gate as PASS only when the diff, pytest log, or evidence inventory clearly supports compliance.
@@ -183,8 +224,9 @@ def invoke_gemini_reviewer(
     api_key: str,
     primary_model: str = PRIMARY_MODEL,
     fallback_model: str = FALLBACK_MODEL,
+    temperature: float = DEFAULT_TEMPERATURE,
 ) -> tuple[ReviewVerdict, str]:
-    """Call Gemini via google-genai SDK with automatic fallback to the secondary model."""
+    """Call Gemini via google-genai SDK with automatic fallback on quota/model errors."""
     from google import genai
     from google.genai import types
 
@@ -202,7 +244,7 @@ def invoke_gemini_reviewer(
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
                     response_schema=ReviewVerdict,
-                    temperature=0.1,
+                    temperature=temperature,
                 ),
             )
             raw_text = (response.text or "").strip()
@@ -210,7 +252,7 @@ def invoke_gemini_reviewer(
                 raise ValueError(f"Empty JSON response returned by model '{model_name}'.")
             parsed = ReviewVerdict.model_validate_json(raw_text)
             return parsed, model_name
-        except Exception as exc:  # noqa: BLE001 - intentional fallback across model/API errors
+        except Exception as exc:  # noqa: BLE001 - intentional fallback across quota/model/API errors
             last_error = exc
             if idx + 1 < len(models_to_try):
                 print(
@@ -229,6 +271,8 @@ def render_markdown_report(
     evidence_files: list[str],
     base_branch: str,
     pytest_log_path: Path | None,
+    role: str = DEFAULT_ROLE,
+    role_purpose: str = "",
 ) -> str:
     """Format the structured ReviewVerdict into a readable Markdown report."""
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -239,6 +283,7 @@ def render_markdown_report(
         "",
         f"- **Verdict:** `{badge}`",
         f"- **Reviewed At:** {timestamp}",
+        f"- **Reviewer Role:** `{role}`" + (f" — {role_purpose}" if role_purpose else ""),
         f"- **Reviewer Model:** `{model_used}`",
         f"- **Branch / Commit:** `{git_ctx['branch']}` (`{git_ctx['head_sha']}`)",
         f"- **Base Branch:** `{base_branch}` (`{git_ctx['diff_spec']}`)",
@@ -302,6 +347,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Git base branch or ref to diff against (default: main).",
     )
     parser.add_argument(
+        "--role",
+        choices=VALID_REVIEWER_ROLES,
+        default=DEFAULT_ROLE,
+        help="Reviewer role profile from configs/agent_models.yaml (default: verifier_gate).",
+    )
+    parser.add_argument(
+        "--models-config",
+        type=Path,
+        default=DEFAULT_MODELS_CONFIG_PATH,
+        help="Path to central agent_models.yaml configuration.",
+    )
+    parser.add_argument(
         "--pytest-log",
         type=Path,
         default=None,
@@ -327,13 +384,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--model",
-        default=PRIMARY_MODEL,
-        help=f"Primary Gemini model ID (default: {PRIMARY_MODEL}).",
+        default=None,
+        help="Optional override for primary Gemini model ID (defaults to role's primary_model).",
     )
     parser.add_argument(
         "--fallback-model",
-        default=FALLBACK_MODEL,
-        help=f"Fallback Gemini model ID (default: {FALLBACK_MODEL}).",
+        default=None,
+        help="Optional override for fallback Gemini model ID (defaults to role's fallback_model).",
+    )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="Optional override for sampling temperature (defaults to role's temperature).",
     )
     parser.add_argument(
         "--max-diff-chars",
@@ -345,18 +408,32 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint for Stage 3 verification."""
+    """CLI entrypoint for agent team verification."""
     load_dotenv()
     args = build_parser().parse_args(argv)
     repo_root = Path.cwd()
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    try:
+        role_cfg = load_role_model_config(args.models_config, args.role)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[ERROR] Failed to load agent model config: {exc}", file=sys.stderr)
+        return 1
+
+    api_key_env = role_cfg["api_key_env"]
+    primary_model = args.model or role_cfg["primary_model"]
+    fallback_model = args.fallback_model or role_cfg["fallback_model"]
+    temperature = (
+        args.temperature if args.temperature is not None else role_cfg["temperature"]
+    )
+    role_purpose = role_cfg["purpose"]
+
+    api_key = os.getenv(api_key_env, "").strip()
     if not api_key or api_key == "your_google_ai_studio_key_here":
         print(
-            "[ERROR] GEMINI_API_KEY is missing or still set to the placeholder value.\n"
+            f"[ERROR] {api_key_env} is missing or still set to the placeholder value.\n"
             "Set a valid Google AI Studio API key in your environment or local .env file "
             "(see .env.example) and re-run:\n"
-            "  python scripts/agent_team_reviewer.py --base main",
+            f"  python scripts/agent_team_reviewer.py --base {args.base} --role {args.role}",
             file=sys.stderr,
         )
         return 1
@@ -375,14 +452,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         git_ctx=git_ctx,
         evidence_files=evidence_files,
         pytest_log=pytest_log,
+        role=args.role,
+        role_purpose=role_purpose,
     )
 
     try:
         verdict, model_used = invoke_gemini_reviewer(
             prompt=prompt,
             api_key=api_key,
-            primary_model=args.model,
-            fallback_model=args.fallback_model,
+            primary_model=primary_model,
+            fallback_model=fallback_model,
+            temperature=temperature,
         )
     except Exception as exc:  # noqa: BLE001
         print(f"[ERROR] Reviewer execution failed: {exc}", file=sys.stderr)
@@ -395,13 +475,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         evidence_files=evidence_files,
         base_branch=args.base,
         pytest_log_path=args.pytest_log,
+        role=args.role,
+        role_purpose=role_purpose,
     )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(report_md, encoding="utf-8")
 
     print(f"[INFO] Verification report written to {args.output}")
-    print(f"[INFO] Model used: {model_used} | Verdict: {verdict.verdict}")
+    print(
+        f"[INFO] Role: {args.role} | Model used: {model_used} | Verdict: {verdict.verdict}"
+    )
     if verdict.blocking_issues:
         print("[INFO] Blocking issues:")
         for issue in verdict.blocking_issues:
