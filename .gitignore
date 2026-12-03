@@ -1,0 +1,39 @@
+# Environment & secrets
+.env
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Model checkpoints & large binary artifacts
+checkpoints/
+*.safetensors
+*.bin
+*.pt
+*.ckpt
+
+# Raw PDFs & packed binary datasets (keep data/raw_pdfs/.gitkeep so folder exists)
+data/raw_pdfs/*
+!data/raw_pdfs/.gitkeep
+data/*.parquet
+
+# Generic log files (evidence logs are explicitly un-ignored below)
+*.log
+
+# =============================================================================
+# EXPLICITLY UN-IGNORED DELIVERABLES (MUST NEVER BE BLOCKED BY GITIGNORE)
+# =============================================================================
+!evidence/
+!evidence/**
+!evidence/**/*.log
+!domain_corpus/
+!domain_corpus/*.txt
+!data/instruction_dataset.jsonl
+!data/instruction_metadata.jsonl
+!data/pdf_manifest.csv

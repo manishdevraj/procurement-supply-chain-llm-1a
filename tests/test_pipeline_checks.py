@@ -1,0 +1,226 @@
+"""Automated sanity and rubric gate checks for BITS Pilani Assignment 1A (Variant 6).
+
+Baseline bootstrap tests execute immediately to verify configuration integrity, repository
+layout, CLI stub syntax, and the Stage 3 reviewer module. Downstream rubric gate tests are
+explicitly skipped at bootstrap and enabled progressively by isolated Worker branches.
+"""
+
+from __future__ import annotations
+
+import ast
+import csv
+import importlib.util
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONFIG_PATH = REPO_ROOT / "configs" / "run_config.yaml"
+REVIEWER_PATH = REPO_ROOT / "scripts" / "agent_team_reviewer.py"
+
+
+def load_run_config() -> dict:
+    """Load and parse configs/run_config.yaml."""
+    with CONFIG_PATH.open("r", encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+# =============================================================================
+# BOOTSTRAP SANITY TESTS (MUST PASS IMMEDIATELY)
+# =============================================================================
+
+
+def test_run_config_yaml_loads_and_matches_variant6_spec() -> None:
+    """Verify configs/run_config.yaml is valid YAML with all Variant 6 gates and profiles."""
+    assert CONFIG_PATH.is_file(), f"Missing config file: {CONFIG_PATH}"
+    cfg = load_run_config()
+
+    assert cfg["seed"] == 42
+
+    # Variant 6 thresholds
+    thresholds = cfg["thresholds"]
+    assert thresholds["min_cleaned_pages"] == 300
+    assert thresholds["min_sft_pairs"] == 40
+    assert thresholds["target_sft_pairs"] == 200
+    assert thresholds["min_response_words"] == 30
+    assert thresholds["max_response_sentences"] == 3
+    assert thresholds["max_template_share"] == pytest.approx(0.20)
+    assert thresholds["max_verbatim_ngram"] == 8
+    assert thresholds["max_rougel_precision"] == pytest.approx(0.55)
+    assert thresholds["spot_check_sample_size"] == 15
+
+    # Locked benchmark prompts & general forgetting prompts
+    benchmarks = cfg["benchmark_prompts"]
+    assert len(benchmarks) == 3
+    categories = {item["category"] for item in benchmarks}
+    assert categories == {"factual", "procedural", "comparative"}
+
+    forgetting = cfg["general_forgetting_prompts"]
+    assert len(forgetting) == 3
+
+    # Hardware profiles
+    t4 = cfg["profiles"]["t4_kaggle"]
+    assert t4["model_name"] == "Qwen/Qwen2.5-1.5B"
+    assert t4["block_size"] == 512
+    assert t4["cpt_lr"] == pytest.approx(2.0e-5)
+    assert t4["cpt_epochs"] == 2
+    assert t4["cpt_batch_size"] == 1
+    assert t4["cpt_grad_accum"] == 16
+    assert t4["cpt_optim"] == "paged_adamw_8bit"
+    assert t4["lora_r"] == 16
+    assert t4["lora_alpha"] == 32
+    assert t4["lora_targets"] == ["q_proj", "v_proj"]
+    assert t4["sft_lr"] == pytest.approx(2.0e-4)
+    assert t4["sft_epochs"] == 3
+
+    a100 = cfg["profiles"]["a100_bits"]
+    assert a100["model_name"] == "Qwen/Qwen2.5-3B"
+    assert a100["block_size"] == 1024
+    assert a100["cpt_lr"] == pytest.approx(2.0e-5)
+    assert a100["cpt_epochs"] == 2
+    assert a100["cpt_batch_size"] == 4
+    assert a100["cpt_grad_accum"] == 8
+    assert a100["cpt_optim"] == "adamw_torch"
+    assert a100["lora_r"] == 32
+    assert a100["lora_alpha"] == 32
+    assert a100["lora_targets"] == ["q_proj", "v_proj", "o_proj"]
+    assert a100["sft_lr"] == pytest.approx(2.0e-4)
+    assert a100["sft_epochs"] == 3
+
+
+def test_required_directories_and_scaffold_files_exist() -> None:
+    """Verify the full bootstrapped repository tree and PDF manifest header exist."""
+    required_dirs = [
+        "configs",
+        "domain_corpus",
+        "data/raw_pdfs",
+        "src",
+        "scripts",
+        "tests",
+        "evidence",
+        "notebooks",
+        ".agent/rules",
+        ".agent/workflows",
+    ]
+    for rel_dir in required_dirs:
+        assert (REPO_ROOT / rel_dir).is_dir(), f"Missing required directory: {rel_dir}"
+
+    required_files = [
+        ".gitignore",
+        ".env.example",
+        "requirements.txt",
+        "README.md",
+        "configs/run_config.yaml",
+        "data/pdf_manifest.csv",
+        "src/__init__.py",
+        "src/step1_extract_clean.py",
+        "src/step2_tokenize_pack.py",
+        "src/step3_audit_baseline.py",
+        "src/step4_cpt_train.py",
+        "src/step5_eval_ppl_forget.py",
+        "src/step6_gen_sft_gemini.py",
+        "src/step6b_audit_sft_dataset.py",
+        "src/step7_qlora_sft_eval.py",
+        "scripts/agent_team_reviewer.py",
+        ".agent/rules/assignment_gates.md",
+        ".agent/workflows/runworkflow.md",
+    ]
+    for rel_file in required_files:
+        assert (REPO_ROOT / rel_file).is_file(), f"Missing required file: {rel_file}"
+
+    manifest_path = REPO_ROOT / "data" / "pdf_manifest.csv"
+    with manifest_path.open("r", encoding="utf-8", newline="") as fh:
+        header = next(csv.reader(fh))
+    assert header == ["doc_id", "source_portal", "title", "url", "raw_pages", "notes"]
+
+
+def test_agent_team_reviewer_syntax_and_import() -> None:
+    """Verify scripts/agent_team_reviewer.py parses cleanly and imports without error."""
+    source = REVIEWER_PATH.read_text(encoding="utf-8")
+    ast.parse(source, filename=str(REVIEWER_PATH))
+
+    spec = importlib.util.spec_from_file_location("agent_team_reviewer", REVIEWER_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.PRIMARY_MODEL == "gemini-3.8-flash"
+    assert module.FALLBACK_MODEL == "gemini-3.5-flash-lite"
+    assert hasattr(module, "ReviewVerdict")
+    assert hasattr(module, "render_markdown_report")
+    assert hasattr(module, "main")
+
+
+def test_step_stubs_syntax_and_profile_cli() -> None:
+    """Verify every src/step*.py stub parses cleanly and exposes --profile in build_parser()."""
+    step_files = sorted((REPO_ROOT / "src").glob("step*.py"))
+    assert len(step_files) == 8
+
+    for step_path in step_files:
+        source = step_path.read_text(encoding="utf-8")
+        ast.parse(source, filename=str(step_path))
+
+        spec = importlib.util.spec_from_file_location(step_path.stem, step_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        parser = module.build_parser()
+        parsed_t4 = parser.parse_args(["--profile", "t4_kaggle"])
+        parsed_a100 = parser.parse_args(["--profile", "a100_bits"])
+        assert parsed_t4.profile == "t4_kaggle"
+        assert parsed_a100.profile == "a100_bits"
+
+
+# =============================================================================
+# RUBRIC GATE STUBS (ENABLED PROGRESSIVELY BY WORKER BRANCHES)
+# =============================================================================
+
+
+@pytest.mark.skip(reason="Enabled by Worker 1 (feat/step1-extract-clean)")
+def test_gate_min_300_cleaned_pages() -> None:
+    """Gate 4: Verify cleaned corpus in domain_corpus/ meets >= 300 PDF pages."""
+    raise NotImplementedError("To be enabled by Worker 1 after Step 1 corpus cleaning.")
+
+
+@pytest.mark.skip(reason="Enabled by Worker 2 (feat/step2-tokenize-pack)")
+def test_gate_zero_train_eval_doc_overlap() -> None:
+    """Gate 2: Verify whole-document split before packing has zero train/eval doc ID overlap."""
+    raise NotImplementedError("To be enabled by Worker 2 after Step 2 document-level split.")
+
+
+@pytest.mark.skip(reason="Enabled by Worker 3 (feat/step3-audit-baseline)")
+def test_gate_lm_head_equals_vocab_size() -> None:
+    """Gate 1: Verify pretrained tokenizer is unmodified and lm_head.out_features == vocab_size."""
+    raise NotImplementedError("To be enabled by Worker 3 after Step 3 architecture audit.")
+
+
+@pytest.mark.skip(reason="Enabled by Worker 4-5 (feat/step4-5-cpt-eval)")
+def test_gate_cpt_loss_and_ppl_reduction() -> None:
+    """Gate 5: Verify CPT starts at pretrained loss (~2-4) and reduces held-out domain PPL."""
+    raise NotImplementedError("To be enabled by Worker 4-5 after Step 4 CPT & Step 5 eval.")
+
+
+@pytest.mark.skip(reason="Enabled by Worker 6 (feat/step6-sft-dataset)")
+def test_gate_sft_min_30_words_per_response() -> None:
+    """Gate 6: Verify every SFT response in data/instruction_dataset.jsonl has >= 30 words."""
+    raise NotImplementedError("To be enabled by Worker 6 after Step 6/6B SFT generation & audit.")
+
+
+@pytest.mark.skip(reason="Enabled by Worker 6 (feat/step6-sft-dataset)")
+def test_gate_sft_max_20_percent_template_share() -> None:
+    """Gate 6: Verify no single instruction template exceeds 20% share of the SFT dataset."""
+    raise NotImplementedError("To be enabled by Worker 6 after Step 6B SFT quality audit.")
+
+
+@pytest.mark.skip(reason="Enabled by Worker 6 (feat/step6-sft-dataset)")
+def test_gate_sft_anti_verbatim_and_rougel_bounds() -> None:
+    """Gate 6: Verify SFT responses satisfy <= 8 verbatim n-gram and <= 0.55 ROUGE-L precision."""
+    raise NotImplementedError("To be enabled by Worker 6 after Step 6B SFT quality audit.")
+
+
+@pytest.mark.skip(reason="Enabled by Worker 7 (feat/step7-qlora-sft-eval)")
+def test_gate_qlora_sft_comparative_eval_complete() -> None:
+    """Gate 7: Verify QLoRA SFT evaluation artifacts exist for all 3 locked benchmark prompts."""
+    raise NotImplementedError("To be enabled by Worker 7 after Step 7 QLoRA SFT evaluation.")
