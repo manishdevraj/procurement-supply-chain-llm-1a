@@ -1,0 +1,222 @@
+Standardization
+Accreditation Forum
+Web: www.iso.org
+Web : www.iaf.nu
+
+© ISO & IAF 2020 – All rights reserved
+www.iaf.nu; https://committee.iso.org/home/tc176/iso-9001-auditing-practices-group.html
+Edition 1, 2016-01-13
+
+Edition 1
+
+13 January 2016
+
+ISO 9001 Auditing Practices Group
+Guidance on:
+Nonconformity – review and closing
+Content
+Introduction ........................................................................................................................................................ 1
+Review of actions in response to a nonconformity ...................................................................................... 1
+Closing nonconformities .................................................................................................................................. 4
+
+INTRODUCTION
+The value that can be provided to an organization can be enhanced or diminished by the
+review that an auditor conducts of the organization’s response to a nonconformity, as well as by
+the "close-out" process that is applied. An auditor will add value by ensuring that the
+organization has satisfactorily addressed correction, analysis of the cause, and corrective
+action, as this will increase the likelihood of the organization achieving customer satisfaction.
+This document provides guidance to help auditors in the process of reviewing and closing
+nonconformities arising from audits.
+REVIEW OF ACTIONS IN RESPONSE TO A NONCONFORMITY
+Management system auditors are responsible for reviewing the response to nonconformity and
+verifying the effectiveness of actions taken.
+There should be three parts to the response of an organization to nonconformity:
+•
+analysis of cause, and
+•
+correction, and
+•
+corrective action.
+•
+corrective action.
+
+Note: two different sequences are given as it may depend on the product type, or the
+situation of the nonconformity, as to which is the correct one to be followed. However, the
+three parts to resolving the nonconformity are the same in each case. For example, for
+
+Standardization
+Accreditation Forum
+Web: www.iso.org
+Web : www.iaf.nu
+
+© ISO & IAF 2020 – All rights reserved
+www.iaf.nu; https://committee.iso.org/home/tc176/iso-9001-auditing-practices-group.html
+Edition 1, 2016-01-13
+
+software, it is inadvisable to implement a correction until the cause is known. Alternately, as a
+hardware example, if a "Low Brake-pad" warning light were to illuminate in a vehicle and you
+immediately implemented the correction of replacing the brake pads before examining if the
+sensor was faulty, you might fail to resolve the problem and would have wasted time and
+resources.)
+The authoritative sources for making the opening statement are some pertinent definitions
+in ISO 9000:
+
+Nonconformity: non-fulfillment of a requirement
+Correction: action to eliminate a detected nonconformity
+Corrective action: action to eliminate the cause of a nonconformity and to
+prevent recurrence.
+"Correction" is action to eliminate a detected nonconformity. For example, correction may
+involve replacing nonconforming product with conforming product or replacing an obsolete
+procedure with the current issue, etc.
+Corrective action cannot be taken without first making a determination of the cause of
+nonconformity. There are many methods and tools available to an organization for determining
+the cause of a nonconformity, from simple brainstorming to more complex, systematic
+problem-solving techniques (e.g., root cause analysis, fish-bone diagrams, “5 whys", etc). An
+auditor should be familiar with the appropriate use of these tools. The extent and effectiveness of
+the corrective actions depends upon identifying the true cause. In some cases this will assist an
+organization to identify and minimize similar nonconformities in other areas.
+An auditor should also check if the organization has taken action to determine if the cause of a
+nonconformity was systematic in nature or merely accidental. If a systematic failure is treated as
+an accidental one-off occurrence, then the corrective action will not be successful, and there will
+be a risk of the problem recurring.
+One possible cause that the auditor should give particularly attention to is whether the
+nonconformity occurred because of something outside of what is covered and controlled by the
+organization's QMS, i.e. whether the absence of the QMS itself is the cause, or part of the cause,
+of the nonconformity. In such cases, the failure is usually related to insufficient understanding of
+customer expectations by the organization.
+As mentioned above, one useful technique for systemic root cause analysis is the "5 Whys"
+The "5 Whys" Approach to Root Cause Analysis
+Question Focus
+Answer Focus
+st
+Why: Incident
+5 M’s & E
+[men (people), machine, material, method,
+measurement, environment].
+
+Standardization
+Accreditation Forum
+Web: www.iso.org
+Web : www.iaf.nu
+
+© ISO & IAF 2020 – All rights reserved
+www.iaf.nu; https://committee.iso.org/home/tc176/iso-9001-auditing-practices-group.html
+Edition 1, 2016-01-13
+
+nd
+Why: 5 M’s & E
+st
+Level System
+rd
+Why: 1
+st
+Level System
+nd
+Level System
+th
+Why: 2
+nd
+Level System
+rd
+Level System
+th
+Why: 3
+rd
+Level System
+System Root Cause
+
+When investigating the root cause of a nonconformity, there may be several different possible
+factors, or contributing factors, to the root cause (e.g. poor quality raw materials or supplied subcomponents; inappropriate measurement systems; inadequate training etc.). An iterative process
+should be used to determine which factor is the actual root cause; the organization should not be
+identifying the first failure factor it finds as being the root cause.
+For example, a list of such possible factors should be drawn up and be examined in relation to the
+nonconformity; they should then be categorized as being either "not able to confirm", "possible", or
+"confirmed", in terms of their potential impact on the root cause. In each case the factor and its
+categorization should be noted. For the "not able to confirm" category of factors, records should
+also be kept of any analysis that was performed, and the conclusions leading to this categorization
+being given.
+Further work should then be undertaken to see if the "possible" or "confirmed" factors are the
+actual root cause. In some cases, it may not be able to finally determine if a factor is truly the root
+cause or not, so the results of this work should lead to a further categorization of the factors as
+either being a "possible root cause" or as the "confirmed root cause". In each case, further records
+should be kept of the actions taken and the conclusions leading to their categorization.
+In reviewing the response of an organization to a nonconformity, the auditor should confirm that
+documented information and objective evidence for all three parts (correction, analysis of the
+cause, and corrective action) are provided by the organization, and are appropriate, before
+accepting the response. Important elements to verify in the review process include:
+•
+statements of actions; are they clear and concise?
+•
+descriptions of actions; are they thorough and do they accurately reference specific
+documents, procedures etc., as appropriate?
+•
+the use of the past tense (was, has or have been, were), as an indicator that the
+actions taken have been completed.
+•
+the date of completion of the corrective actions; past dates should be found that indicate
+that the actions have been taken (dates indicating future action are not good practice).
+•
+evidence supporting the claim that a corrective action has been fully and effectively
+implemented and that the corrective action has been performed in the way that it was
+described.
+Additionally, the auditor should verify that the organization has ensured that the
+
+Standardization
+Accreditation Forum
+Web: www.iso.org
+Web : www.iaf.nu
+
+© ISO & IAF 2020 – All rights reserved
+www.iaf.nu; https://committee.iso.org/home/tc176/iso-9001-auditing-practices-group.html
+Edition 1, 2016-01-13
+
+corrective action taken does not itself create further problems relating to product or
+service quality, or to implementation of the QMS.
+It should be noted that both correction and corrective action are not always appropriate and that
+either correction or corrective action may be sufficient on their own. This may happen, for
+example, in cases in which it can be demonstrated that the nonconformity was absolutely
+accidental, and the management system is effectively implemented, and the probability of reoccurrence is very low. This also applies in cases where correction is not possible (e.g., updating
+existing records), but the need for corrective action may be justifiable. The need for
+comprehensive root cause analysis should also be evaluated, based on the nature of findings and
+whether they appear to indicate a systemic failure.
+Effective corrective action should prevent the recurrence of the nonconformity, by eliminating the
+cause.
+Analysis of the causes of detected nonconformities may identify potential nonconformities on a
+wider scale in other areas of the organization and provide input for planning based on risk based
+thinking.
+CLOSING NONCONFORMITIES
+As nonconformities tend to be individual in their nature, a variety of methods or activities may be
+used to demonstrate the effectiveness of actions taken. For example, some will require direct
+examination on site (which may require the need for additional site visits), while others may be
+closed-off remotely (by review of submitted documentary evidence).
+Before deciding to agree to close a nonconformity, an auditor should review what the organization
+did in respect of containment, correction, cause analysis and corrective action results. The auditor
+needs to ensure that there is objective evidence (including supporting documentation) to
+demonstrate that the described corrective action has been fully implemented and is effective in
+preventing the nonconformity from re-occurring. Only once the situation is satisfactory, should the
+nonconformity be closed.
+
+Please access our websites at ISO 9001 Auditing Practices Group, or at Accreditation and
+Assessment Practices - IAF, where you can find information about ISO 9001 Auditing Practices
+Groups, download Introduction, the other ISO 9001 APG and AAPG papers.
+Feedback from users is welcomed by APG/AAPG and will be used to determine the need for
+additional guidance documents, as well as for the revision of the current ones.
+In case you wish to provide your feedback, the Group Secretary contact details are also available
+on these sites.
+
+DISCLAIMER
+
+Standardization
+Accreditation Forum
+Web: www.iso.org
+Web : www.iaf.nu
+
+© ISO & IAF 2020 – All rights reserved
+www.iaf.nu; https://committee.iso.org/home/tc176/iso-9001-auditing-practices-group.html
+Edition 1, 2016-01-13
+
+This paper has not been subject to an endorsement process by the International Organization for
+Standardization (ISO), ISO Technical Committee 176, or the International Accreditation Forum
+(IAF). The information contained within it is available for educational and communication purposes.
+The ISO 9001 Auditing Practices Group does not take responsibility for any errors, omissions or
+other liabilities that may arise from the provision or subsequent use of such information.

@@ -1,0 +1,12 @@
+doc_id,source_portal,split,token_count
+ascm_scor_ds_2025,ascm_scor,train,5781
+ascm_scor_ds_quick_ref,ascm_scor,eval,7909
+doe_gfr2017_jan2026,india_doe_gem,train,121531
+doe_goods_manual_2024,india_doe_gem,train,259497
+gs1_gtc_compliance_criteria,gs1,eval,37425
+gs1_gts_i2,gs1,train,27559
+iso9001_how_to_use_it,iso_9001,train,1663
+iso_apg_external_providers,iso_9001,train,1439
+iso_apg_internal_audits,iso_9001,train,2056
+iso_apg_measurement_traceability,iso_9001,train,991
+iso_apg_review_nonconformity,iso_9001,eval,2525

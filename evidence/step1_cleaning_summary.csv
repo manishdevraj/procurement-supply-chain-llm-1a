@@ -1,0 +1,12 @@
+doc_id,source_portal,raw_pages,after_norm_pages,after_length_pages,after_dedup_pages,retained_pages,retained_chars,retained_words,status
+ascm_scor_ds_2025,ascm_scor,18,17,14,14,14,25402,3726,retained
+ascm_scor_ds_quick_ref,ascm_scor,5,5,4,4,4,26772,3694,retained
+doe_gfr2017_jan2026,india_doe_gem,175,175,167,167,167,504781,78952,retained
+doe_goods_manual_2024,india_doe_gem,392,375,369,369,368,1155186,179160,retained
+gs1_gtc_compliance_criteria,gs1,61,61,60,60,57,129152,19226,retained
+gs1_gts_i2,gs1,58,58,56,56,56,127292,18756,retained
+iso9001_how_to_use_it,iso_9001,12,11,8,8,8,7717,1241,retained
+iso_apg_external_providers,iso_9001,3,3,3,3,3,6778,979,retained
+iso_apg_internal_audits,iso_9001,4,4,4,4,4,9793,1380,retained
+iso_apg_measurement_traceability,iso_9001,2,2,2,2,2,4595,643,retained
+iso_apg_review_nonconformity,iso_9001,5,5,5,5,5,11267,1633,retained
