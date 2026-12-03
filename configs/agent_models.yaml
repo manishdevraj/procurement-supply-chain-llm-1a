@@ -1,10 +1,10 @@
 api_key_env: "GEMINI_API_KEY"
 roles:
   planner_audit:
-    primary_model: "gemini-4-argon"
-    fallback_model: "gemini-3.8-flash"
+    primary_model: "gemini-3.8-flash"
+    fallback_model: "gemini-3.5-flash-lite"
     temperature: 0.2
-    purpose: "Audit PLAN.md completeness against Assignment 1A rubric and Variant 6 gates"
+    purpose: "Audit PLAN.md completeness and generate PR review checklist against Assignment 1A rubric and Variant 6 gates"
   worker_diff_check:
     primary_model: "gemini-4-hydrogen"
     fallback_model: "gemini-3.5-flash-lite"

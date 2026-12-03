@@ -147,9 +147,56 @@ def test_agent_team_reviewer_syntax_and_import() -> None:
 
     assert module.PRIMARY_MODEL == "gemini-3.8-flash"
     assert module.FALLBACK_MODEL == "gemini-3.5-flash-lite"
+    assert hasattr(module, "PLANNER_MODEL")
+    assert hasattr(module, "WORKER_MODEL")
+    assert hasattr(module, "VERIFIER_MODEL")
+    assert hasattr(module, "PlannerAudit")
+    assert hasattr(module, "WorkerDiffCheck")
     assert hasattr(module, "ReviewVerdict")
     assert hasattr(module, "render_markdown_report")
     assert hasattr(module, "main")
+
+
+def test_agent_team_reviewer_modes_and_deterministic_gates() -> None:
+    """Verify full/ci-verify CLI modes, redacted secret scanning, and hard deterministic REJECT."""
+    spec = importlib.util.spec_from_file_location("agent_team_reviewer", REVIEWER_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    parser = module.build_parser()
+    args_full = parser.parse_args(["--mode", "full", "--base", "main"])
+    args_ci = parser.parse_args(["--mode", "ci-verify", "--base", "main"])
+    assert args_full.mode == "full"
+    assert args_ci.mode == "ci-verify"
+
+    # Synthetic secret detection must trigger AND never echo the raw key
+    fake_key = "AIza" + "SyFakeUnitTestKey1234567890abcdef"
+    fake_diff = f"+++ b/src/demo.py\n@@ -0,0 +1,1 @@\n+API_KEY = '{fake_key}'\n"
+    secret_hits = module.scan_diff_for_secrets(fake_diff)
+    assert len(secret_hits) == 1
+    assert fake_key not in secret_hits[0]
+    assert "[REDACTED]" in secret_hits[0]
+
+    # Deterministic failure MUST unconditionally override an LLM APPROVE verdict
+    llm_approve = module.ReviewVerdict(
+        verdict="APPROVE",
+        gate_results=[],
+        blocking_issues=[],
+        summary="LLM saw no issues.",
+    )
+    failing_det = [
+        module.DeterministicCheck(
+            check="security_secret_leak_scan",
+            status="FAIL",
+            details=secret_hits[0],
+        )
+    ]
+    enforced = module.enforce_deterministic_gates(llm_approve, failing_det)
+    assert enforced.verdict == "REJECT"
+    assert any("security_secret_leak_scan" in item for item in enforced.blocking_issues)
+    assert fake_key not in enforced.summary
+
 
 
 def test_step_stubs_syntax_and_profile_cli() -> None:

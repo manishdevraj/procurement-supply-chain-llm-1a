@@ -1,0 +1,151 @@
+name: P-W-V PR Verifier
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Reviewer mode: ci-verify (fast) or full (3-stage Planner->Worker->Verifier)"
+        required: false
+        default: "ci-verify"
+        type: choice
+        options:
+          - ci-verify
+          - full
+
+concurrency:
+  group: pwv-pr-verifier-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify:
+    name: P-W-V PR Verifier
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for base diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lightweight verifier & test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest pyyaml pydantic python-dotenv google-genai
+
+      - name: Run pytest rubric & sanity checks
+        id: pytest_step
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          if pytest tests/test_pipeline_checks.py -v | tee evidence/pytest_ci.log; then
+            echo "exit_code=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "exit_code=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Google AI Studio P-W-V PR Reviewer
+        id: reviewer_step
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REVIEW_MODE: ${{ inputs.mode || 'ci-verify' }}
+          BASE_REF: origin/${{ github.base_ref || 'main' }}
+        run: |
+          set +e
+          if [ -n "$GEMINI_API_KEY" ]; then
+            python scripts/agent_team_reviewer.py \
+              --mode "$REVIEW_MODE" \
+              --base "$BASE_REF" \
+              --pytest-log evidence/pytest_ci.log \
+              --output evidence/VERIFICATION_REPORT.md
+            rc=$?
+          else
+            echo "[WARN] GEMINI_API_KEY secret unavailable (e.g. fork PR); running deterministic-only security/boundary checks."
+            python scripts/agent_team_reviewer.py \
+              --mode "$REVIEW_MODE" \
+              --base "$BASE_REF" \
+              --pytest-log evidence/pytest_ci.log \
+              --output evidence/VERIFICATION_REPORT.md \
+              --deterministic-only
+            rc=$?
+          fi
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Upload verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pwv-verification-report
+          path: |
+            evidence/VERIFICATION_REPORT.md
+            evidence/pytest_ci.log
+          if-no-files-found: ignore
+
+      - name: Post verification report to Pull Request
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const reportPath = 'evidence/VERIFICATION_REPORT.md';
+            const marker = '<!-- pwv-pr-verifier-report -->';
+            let body = `${marker}\n`;
+            if (fs.existsSync(reportPath)) {
+              const content = fs.readFileSync(reportPath, 'utf8');
+              // Keep well under GitHub's 65,536-char comment limit
+              body += content.length > 60000
+                ? content.slice(0, 60000) + '\n\n*(Report truncated; see workflow artifact `pwv-verification-report`.)*'
+                : content;
+            } else {
+              body += '### P-W-V PR Verifier\nNo `evidence/VERIFICATION_REPORT.md` was generated. Check workflow logs.';
+            }
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.rest.issues.listComments({
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.data.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
+      - name: Enforce verification gates
+        if: always()
+        run: |
+          echo "pytest_exit=${{ steps.pytest_step.outputs.exit_code }}"
+          echo "reviewer_exit=${{ steps.reviewer_step.outputs.exit_code }}"
+          if [ "${{ steps.pytest_step.outputs.exit_code }}" != "0" ] || [ "${{ steps.reviewer_step.outputs.exit_code }}" != "0" ]; then
+            echo "::error::PR verification failed (pytest or P-W-V reviewer returned non-zero)."
+            exit 1
+          fi

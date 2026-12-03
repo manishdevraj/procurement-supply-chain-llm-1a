@@ -52,9 +52,18 @@ Use this three-stage workflow for every milestone in `procurement-supply-chain-l
    ```bash
    pytest tests/test_pipeline_checks.py -v | tee evidence/pytest_latest.log
    ```
-2. Run the Gemini-powered Agent Team Reviewer against `main`:
+2. Run the Google AI Studio Planner-Worker-Verifier reviewer against `main`:
    ```bash
+   # Fast CI audit (deterministic security/boundary checks + VERIFIER_MODEL)
    python scripts/agent_team_reviewer.py \
+     --mode ci-verify \
+     --base main \
+     --pytest-log evidence/pytest_latest.log \
+     --output evidence/VERIFICATION_REPORT.md
+
+   # Full 3-stage PR audit (Planner -> Worker -> Verifier + deterministic checks)
+   python scripts/agent_team_reviewer.py \
+     --mode full \
      --base main \
      --pytest-log evidence/pytest_latest.log \
      --output evidence/VERIFICATION_REPORT.md

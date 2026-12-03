@@ -80,10 +80,15 @@ All implementation follows `.agent/workflows/runworkflow.md` and `.agent/rules/a
 
 1. **Stage 1 — Planner:** Reads `.agent/rules/assignment_gates.md` and `configs/run_config.yaml`, then writes/updates `PLAN.md` with exact schemas, step contracts, and Worker acceptance criteria.
 2. **Stage 2 — Worker:** Checks out an isolated feature branch (`git checkout -b feat/<step>`), implements only assigned modules + enables corresponding tests in `tests/test_pipeline_checks.py`, runs `pytest`, and saves genuine execution artifacts to `evidence/`.
-3. **Stage 3 — Verifier:** Runs automated pytest checks and the Gemini reviewer before merging any PR to `main`:
+3. **Stage 3 — Verifier:** Runs automated pytest checks and the Google AI Studio P-W-V PR reviewer (which always executes deterministic secret/boundary checks before Gemini) before merging any PR to `main`:
    ```bash
    pytest tests/test_pipeline_checks.py -v | tee evidence/pytest_latest.log
-   python scripts/agent_team_reviewer.py --base main --pytest-log evidence/pytest_latest.log
+
+   # Fast CI audit (deterministic security/boundary checks + VERIFIER_MODEL)
+   python scripts/agent_team_reviewer.py --mode ci-verify --base main --pytest-log evidence/pytest_latest.log
+
+   # Full 3-stage audit (PLANNER_MODEL -> WORKER_MODEL -> VERIFIER_MODEL + deterministic checks)
+   python scripts/agent_team_reviewer.py --mode full --base main --pytest-log evidence/pytest_latest.log
    ```
    Review `evidence/VERIFICATION_REPORT.md` — PRs merge only on `APPROVE` (exit code `0`).
 
