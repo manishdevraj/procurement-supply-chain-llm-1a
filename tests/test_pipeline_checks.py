@@ -322,16 +322,201 @@ def test_gate_zero_train_eval_doc_overlap() -> None:
         assert all(len(row) == block_size for row in df_eval["input_ids"])
 
 
-@pytest.mark.skip(reason="Enabled by Worker 3 (feat/step3-audit-baseline)")
 def test_gate_lm_head_equals_vocab_size() -> None:
-    """Gate 1: Verify pretrained tokenizer is unmodified and lm_head.out_features == vocab_size."""
-    raise NotImplementedError("To be enabled by Worker 3 after Step 3 architecture audit.")
+    """Gate 1 & 3: Verify dynamic dtype helper and lm_head.out_features == vocab_size audit."""
+    from types import SimpleNamespace
+
+    step3_path = REPO_ROOT / "src" / "step3_audit_baseline.py"
+    spec = importlib.util.spec_from_file_location("step3_audit_baseline", step3_path)
+    assert spec is not None and spec.loader is not None
+    step3 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(step3)
+
+    # 1. Dynamic precision selection: bf16 on A100, fp16 on T4, fp32 on CPU
+    def _mock_torch(cuda_avail: bool, bf16_ok: bool) -> Any:
+        return SimpleNamespace(
+            bfloat16="bfloat16_dt",
+            float16="float16_dt",
+            float32="float32_dt",
+            cuda=SimpleNamespace(
+                is_available=lambda: cuda_avail,
+                is_bf16_supported=lambda: bf16_ok,
+            ),
+        )
+
+    dt_a100, name_a100, bf16_a100, dev_a100 = step3.select_compute_dtype(
+        torch_mod=_mock_torch(True, True)
+    )
+    assert (dt_a100, name_a100, bf16_a100, dev_a100) == ("bfloat16_dt", "bfloat16", True, "cuda")
+
+    dt_t4, name_t4, bf16_t4, dev_t4 = step3.select_compute_dtype(
+        torch_mod=_mock_torch(True, False)
+    )
+    assert (dt_t4, name_t4, bf16_t4, dev_t4) == ("float16_dt", "float16", False, "cuda")
+
+    dt_cpu, name_cpu, bf16_cpu, dev_cpu = step3.select_compute_dtype(
+        torch_mod=_mock_torch(False, False)
+    )
+    assert (dt_cpu, name_cpu, bf16_cpu, dev_cpu) == ("float32_dt", "float32", False, "cpu")
+
+    # 2. Architecture audit passes when lm_head.out_features == vocab_size, fails on mismatch
+    class _FakeParam:
+        def __init__(self, n: int, grad: bool = True) -> None:
+            self._n = n
+            self.requires_grad = grad
+
+        def numel(self) -> int:
+            return self._n
+
+    class _FakeModel:
+        def __init__(self, vocab_size: int, lm_head_out: int) -> None:
+            self.config = SimpleNamespace(
+                num_hidden_layers=28,
+                num_attention_heads=12,
+                num_key_value_heads=2,
+                hidden_size=1536,
+                vocab_size=vocab_size,
+            )
+            self.lm_head = SimpleNamespace(out_features=lm_head_out)
+
+        def parameters(self) -> list[_FakeParam]:
+            return [_FakeParam(1000, True), _FakeParam(500, True)]
+
+    audit_ok = step3.audit_model_architecture(
+        model=_FakeModel(vocab_size=151936, lm_head_out=151936),
+        profile="t4_kaggle",
+        model_name="Qwen/Qwen2.5-1.5B",
+        device_str="cuda",
+        bf16_supported=False,
+        dtype_name="float16",
+        gradient_checkpointing_enabled=True,
+    )
+    assert audit_ok["lm_head_matches_vocab"] is True
+    assert audit_ok["lm_head_out_features"] == audit_ok["vocab_size"] == 151936
+    assert audit_ok["head_dim"] == 128
+    assert audit_ok["total_params"] == 1500
+
+    with pytest.raises(AssertionError, match="Gate 1 FAILED"):
+        step3.audit_model_architecture(
+            model=_FakeModel(vocab_size=151936, lm_head_out=32000),
+            profile="t4_kaggle",
+            model_name="Qwen/Qwen2.5-1.5B",
+            device_str="cuda",
+            bf16_supported=False,
+            dtype_name="float16",
+            gradient_checkpointing_enabled=True,
+        )
+
+    # 3. Validate committed GPU artifact if present
+    arch_audit_path = REPO_ROOT / "evidence" / "arch_audit.json"
+    if arch_audit_path.is_file():
+        saved = json.loads(arch_audit_path.read_text(encoding="utf-8"))
+        assert saved["lm_head_matches_vocab"] is True
+        assert saved["lm_head_out_features"] == saved["vocab_size"]
 
 
-@pytest.mark.skip(reason="Enabled by Worker 4-5 (feat/step4-5-cpt-eval)")
-def test_gate_cpt_loss_and_ppl_reduction() -> None:
-    """Gate 5: Verify CPT starts at pretrained loss (~2-4) and reduces held-out domain PPL."""
-    raise NotImplementedError("To be enabled by Worker 4-5 after Step 4 CPT & Step 5 eval.")
+def test_gate_cpt_loss_and_ppl_reduction(tmp_path: Path) -> None:
+    """Gate 5: Verify PackedParquetDataset, LossLoggingCallback, initial loss bounds, and token-weighted PPL."""
+    import math
+    from types import SimpleNamespace
+
+    step4_path = REPO_ROOT / "src" / "step4_cpt_train.py"
+    spec4 = importlib.util.spec_from_file_location("step4_cpt_train", step4_path)
+    assert spec4 is not None and spec4.loader is not None
+    step4 = importlib.util.module_from_spec(spec4)
+    spec4.loader.exec_module(step4)
+
+    step5_path = REPO_ROOT / "src" / "step5_eval_ppl_forget.py"
+    spec5 = importlib.util.spec_from_file_location("step5_eval_ppl_forget", step5_path)
+    assert spec5 is not None and spec5.loader is not None
+    step5 = importlib.util.module_from_spec(spec5)
+    spec5.loader.exec_module(step5)
+
+    # 1. Verify --smoke-test CLI flag is exposed on Steps 3, 4, and 5
+    for step_file in (
+        REPO_ROOT / "src" / "step3_audit_baseline.py",
+        step4_path,
+        step5_path,
+    ):
+        sp = importlib.util.spec_from_file_location(step_file.stem, step_file)
+        assert sp is not None and sp.loader is not None
+        mod = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(mod)
+        parsed = mod.build_parser().parse_args(["--profile", "t4_kaggle", "--smoke-test"])
+        assert parsed.smoke_test is True
+
+    # 2. PackedParquetDataset shape & tensor checks (runs full torch check when torch is installed)
+    ds = step4.PackedParquetDataset(
+        [[10, 20, 30, 40], [50, 60, 70, 80]],
+        expected_block_size=4,
+    )
+    assert len(ds) == 2
+    assert ds.block_size == 4
+    try:
+        import torch
+
+        sample = ds[0]
+        assert set(sample.keys()) == {"input_ids", "attention_mask", "labels"}
+        assert tuple(sample["input_ids"].shape) == (4,)
+        assert tuple(sample["attention_mask"].shape) == (4,)
+        assert tuple(sample["labels"].shape) == (4,)
+        assert sample["input_ids"].dtype == torch.long
+        assert torch.equal(sample["labels"], sample["input_ids"])
+        # Confirm labels is an independent clone, not aliased tensor
+        sample["labels"][0] = -100
+        assert int(sample["input_ids"][0].item()) == 10
+    except ImportError:
+        pass
+
+    # 3. Initial loss range validator [1.5, 5.0] catches random init (~10.8)
+    step4.validate_initial_loss(2.45)
+    with pytest.raises(AssertionError, match="Gate 5 FAILED"):
+        step4.validate_initial_loss(10.8)
+    with pytest.raises(AssertionError, match="Gate 5 FAILED"):
+        step4.validate_initial_loss(0.4)
+
+    # 4. LossLoggingCallback writes CSV every 10 steps (+ initial step) and checks initial loss
+    log_csv = tmp_path / "cpt_loss_log.csv"
+    cb = step4.LossLoggingCallback(csv_path=log_csv, log_every_n_steps=10, check_initial_loss=True)
+    for step_num, loss_val in [(1, 2.80), (5, 2.60), (10, 2.35), (15, 2.20), (20, 2.05)]:
+        state = SimpleNamespace(global_step=step_num, epoch=step_num / 20.0, max_steps=20)
+        cb.on_log(
+            args=None,
+            state=state,
+            control=None,
+            logs={"loss": loss_val, "learning_rate": 2.0e-5, "grad_norm": 0.9, "epoch": step_num / 20.0},
+        )
+    assert log_csv.is_file()
+    with log_csv.open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [int(r["step"]) for r in rows] == [1, 10, 20]
+    assert float(rows[0]["loss"]) == pytest.approx(2.80)
+    assert float(rows[-1]["loss"]) == pytest.approx(2.05)
+
+    # 5. Exact token-weighted NLL & Perplexity formula (weighted != unweighted)
+    mean_nll, ppl, total_toks = step5.compute_token_weighted_nll_and_ppl(
+        batch_mean_losses=[2.0, 4.0],
+        batch_token_counts=[100, 300],
+    )
+    assert total_toks == 400
+    assert mean_nll == pytest.approx(3.5)
+    assert ppl == pytest.approx(math.exp(3.5))
+    assert step5.compute_ppl_reduction_pct(10.0, 7.5) == pytest.approx(25.0)
+
+    # 6. Catastrophic forgetting verdict helper
+    assert step5.classify_forgetting_verdict("general_france_capital", "Paris", "Paris is the capital.") == "Retained"
+    assert step5.classify_forgetting_verdict("general_france_capital", "Paris", "Tender enquiry rule 161.") == "Degraded"
+
+    # 7. Validate committed GPU evaluation artifact if present
+    ppl_path = REPO_ROOT / "evidence" / "ppl_forgetting.json"
+    if ppl_path.is_file():
+        saved_ppl = json.loads(ppl_path.read_text(encoding="utf-8"))
+        assert saved_ppl["weighting_method"] == "token_weighted"
+        assert saved_ppl["cpt_ppl"] < saved_ppl["base_ppl"]
+        assert saved_ppl["ppl_reduction_pct"] > 0
+        assert len(saved_ppl["forgetting_checks"]) == 3
+        for item in saved_ppl["forgetting_checks"]:
+            assert item["verdict"] in {"Retained", "Degraded"}
 
 
 @pytest.mark.skip(reason="Enabled by Worker 6 (feat/step6-sft-dataset)")
