@@ -14,9 +14,9 @@ tests/test_pipeline_checks.py::test_gate_min_300_cleaned_pages PASSED    [ 46%]
 tests/test_pipeline_checks.py::test_gate_zero_train_eval_doc_overlap PASSED [ 53%]
 tests/test_pipeline_checks.py::test_gate_lm_head_equals_vocab_size PASSED [ 61%]
 tests/test_pipeline_checks.py::test_gate_cpt_loss_and_ppl_reduction PASSED [ 69%]
-tests/test_pipeline_checks.py::test_gate_sft_min_30_words_per_response SKIPPED [ 76%]
-tests/test_pipeline_checks.py::test_gate_sft_max_20_percent_template_share SKIPPED [ 84%]
-tests/test_pipeline_checks.py::test_gate_sft_anti_verbatim_and_rougel_bounds SKIPPED [ 92%]
+tests/test_pipeline_checks.py::test_gate_sft_min_30_words_per_response PASSED [ 76%]
+tests/test_pipeline_checks.py::test_gate_sft_max_20_percent_template_share PASSED [ 84%]
+tests/test_pipeline_checks.py::test_gate_sft_anti_verbatim_and_rougel_bounds PASSED [ 92%]
 tests/test_pipeline_checks.py::test_gate_qlora_sft_comparative_eval_complete PASSED [100%]
 
-======================== 10 passed, 3 skipped in 8.31s =========================
+============================= 13 passed in 19.46s ==============================
