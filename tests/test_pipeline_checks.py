@@ -537,7 +537,188 @@ def test_gate_sft_anti_verbatim_and_rougel_bounds() -> None:
     raise NotImplementedError("To be enabled by Worker 6 after Step 6B SFT quality audit.")
 
 
-@pytest.mark.skip(reason="Enabled by Worker 7 (feat/step7-qlora-sft-eval)")
-def test_gate_qlora_sft_comparative_eval_complete() -> None:
-    """Gate 7: Verify QLoRA SFT evaluation artifacts exist for all 3 locked benchmark prompts."""
-    raise NotImplementedError("To be enabled by Worker 7 after Step 7 QLoRA SFT evaluation.")
+def test_gate_qlora_sft_comparative_eval_complete(tmp_path: Path) -> None:
+    """Gate 7 & Part B2-B3: Verify CPT checkpoint guard, TRL SFTConfig compatibility, ChatML, and notebook JSON."""
+    from types import SimpleNamespace
+
+    step7_path = REPO_ROOT / "src" / "step7_qlora_sft_eval.py"
+    spec = importlib.util.spec_from_file_location("step7_qlora_sft_eval", step7_path)
+    assert spec is not None and spec.loader is not None
+    step7 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(step7)
+
+    # 1. CPT checkpoint guard MUST reject raw Hugging Face Hub base model IDs
+    with pytest.raises(ValueError, match="raw Hugging Face base model"):
+        step7.validate_cpt_checkpoint_path("Qwen/Qwen2.5-1.5B")
+    with pytest.raises(ValueError, match="raw Hugging Face base model"):
+        step7.validate_cpt_checkpoint_path("Qwen/Qwen2.5-3B")
+    with pytest.raises(FileNotFoundError):
+        step7.validate_cpt_checkpoint_path(tmp_path / "does_not_exist")
+
+    valid_ckpt = tmp_path / "cpt_final"
+    valid_ckpt.mkdir()
+    (valid_ckpt / "config.json").write_text('{"model_type": "qwen2"}', encoding="utf-8")
+    assert step7.validate_cpt_checkpoint_path(valid_ckpt) == valid_ckpt
+
+    # 2. Dynamic dtype selection per Gate 3
+    def _mock_torch(cuda_ok: bool, bf16_ok: bool) -> Any:
+        return SimpleNamespace(
+            bfloat16="bf16_dt",
+            float16="fp16_dt",
+            float32="fp32_dt",
+            cuda=SimpleNamespace(
+                is_available=lambda: cuda_ok,
+                is_bf16_supported=lambda: bf16_ok,
+            ),
+        )
+
+    assert step7.select_qlora_precision(_mock_torch(True, True)) == ("bf16_dt", "bfloat16", True, False, "cuda")
+    assert step7.select_qlora_precision(_mock_torch(True, False)) == ("fp16_dt", "float16", False, True, "cuda")
+    assert step7.select_qlora_precision(_mock_torch(False, False)) == ("fp32_dt", "float32", False, False, "cpu")
+
+    # 3. ChatML template attachment without mutating vocab size
+    class _FakeTok:
+        def __init__(self) -> None:
+            self.chat_template = None
+            self.pad_token = None
+            self.eos_token = "<|endoftext|>"
+
+        def __len__(self) -> int:
+            return 151665
+
+    tok, attached = step7.ensure_chatml_template(_FakeTok())
+    assert attached is True
+    assert "<|im_start|>" in tok.chat_template
+    assert len(tok) == 151665
+
+    # 4. Conversational SFT formatting
+    sample_jsonl = tmp_path / "sample_sft.jsonl"
+    sample_jsonl.write_text(
+        json.dumps({"instruction": "What is MSE payment deadline?", "response": "45 days under MSMED Act."}) + "\n",
+        encoding="utf-8",
+    )
+    recs = step7.load_conversational_sft_records(sample_jsonl)
+    assert recs == [
+        {
+            "messages": [
+                {"role": "user", "content": "What is MSE payment deadline?"},
+                {"role": "assistant", "content": "45 days under MSMED Act."},
+            ]
+        }
+    ]
+
+    # 5. TRL SFTConfig compatibility (both modern max_length/eval_strategy and legacy signatures)
+    class _ModernSFTConfig:
+        def __init__(
+            self,
+            output_dir=None,
+            max_length=None,
+            eval_strategy=None,
+            bf16=False,
+            fp16=False,
+            learning_rate=2e-4,
+            num_train_epochs=3,
+            per_device_train_batch_size=1,
+            gradient_accumulation_steps=8,
+            optim="paged_adamw_8bit",
+            seed=42,
+            report_to="none",
+        ):
+            pass
+
+    class _LegacySFTConfig:
+        def __init__(
+            self,
+            output_dir=None,
+            max_seq_length=None,
+            evaluation_strategy=None,
+            bf16=False,
+            fp16=False,
+            learning_rate=2e-4,
+            num_train_epochs=3,
+        ):
+            pass
+
+    modern_kw = step7.build_sft_config_kwargs(
+        _ModernSFTConfig,
+        output_dir=str(tmp_path),
+        sft_epochs=3,
+        sft_lr=2.0e-4,
+        max_seq_len=512,
+        batch_size=1,
+        grad_accum=8,
+        use_bf16=False,
+        use_fp16=True,
+        optim="paged_adamw_8bit",
+        seed=42,
+    )
+    assert modern_kw["max_length"] == 512
+    assert modern_kw["eval_strategy"] == "epoch"
+    assert modern_kw["bf16"] is False and modern_kw["fp16"] is True
+
+    legacy_kw = step7.build_sft_config_kwargs(
+        _LegacySFTConfig,
+        output_dir=str(tmp_path),
+        sft_epochs=3,
+        sft_lr=2.0e-4,
+        max_seq_len=1024,
+        batch_size=4,
+        grad_accum=4,
+        use_bf16=True,
+        use_fp16=False,
+        optim="adamw_torch",
+        seed=42,
+    )
+    assert legacy_kw["max_seq_length"] == 1024
+    assert legacy_kw["evaluation_strategy"] == "epoch"
+
+    # Real installed TRL SFTConfig check when trl is installed locally
+    try:
+        from trl import SFTConfig
+
+        real_kw = step7.build_sft_config_kwargs(
+            SFTConfig,
+            output_dir=str(tmp_path / "trl_out"),
+            sft_epochs=1,
+            sft_lr=2.0e-4,
+            max_seq_len=128,
+            batch_size=1,
+            grad_accum=1,
+            use_bf16=False,
+            use_fp16=False,
+            optim="adamw_torch",
+            seed=42,
+            smoke_test=True,
+        )
+        cfg_obj = SFTConfig(**real_kw)
+        assert cfg_obj is not None
+    except ImportError:
+        pass
+
+    # 6. Master notebook JSON validity & required structure
+    nb_path = REPO_ROOT / "notebooks" / "Assignment_1A_Final.ipynb"
+    assert nb_path.is_file(), f"Missing master submission notebook: {nb_path}"
+    nb_data = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb_data["nbformat"] == 4
+    assert isinstance(nb_data["cells"], list) and len(nb_data["cells"]) >= 15
+
+    all_nb_text = "\n".join("".join(c.get("source", [])) for c in nb_data["cells"])
+    assert 'PROFILE = "t4_kaggle"' in all_nb_text
+    assert "[TEAM / SME INFERENCE REQUIRED]" in all_nb_text
+    assert "step1_extract_clean" in all_nb_text
+    assert "step7_qlora_sft_eval" in all_nb_text
+    assert "three_stage_eval.json" in all_nb_text
+    assert "sme_spot_check_audit.md" in all_nb_text
+
+    # 7. Validate committed GPU Step 7 artifacts if present
+    qlora_params_path = REPO_ROOT / "evidence" / "qlora_params.json"
+    three_stage_path = REPO_ROOT / "evidence" / "three_stage_eval.json"
+    if qlora_params_path.is_file() and three_stage_path.is_file():
+        qp = json.loads(qlora_params_path.read_text(encoding="utf-8"))
+        assert qp["loaded_from_cpt_checkpoint"] is True
+        assert qp["quant_type"] == "nf4"
+        assert qp["bnb_4bit_use_double_quant"] is True
+        assert qp["chat_template_format"] == "ChatML"
+        ts = json.loads(three_stage_path.read_text(encoding="utf-8"))
+        expected_ids = {p["id"] for p in load_run_config()["benchmark_prompts"]}
+        assert {r["id"] for r in ts["comparisons"]} == expected_ids
