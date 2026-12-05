@@ -519,22 +519,151 @@ def test_gate_cpt_loss_and_ppl_reduction(tmp_path: Path) -> None:
             assert item["verdict"] in {"Retained", "Degraded"}
 
 
-@pytest.mark.skip(reason="Enabled by Worker 6 (feat/step6-sft-dataset)")
 def test_gate_sft_min_30_words_per_response() -> None:
-    """Gate 6: Verify every SFT response in data/instruction_dataset.jsonl has >= 30 words."""
-    raise NotImplementedError("To be enabled by Worker 6 after Step 6/6B SFT generation & audit.")
+    """Gate 6: Verify prompt mandate, >=40 pairs, strict JSONL schema, 80/20 split, >=30 words & <=3 sentences."""
+    cfg = load_run_config()
+    thresholds = cfg["thresholds"]
+    mandatory_sentence = cfg["sft_generation"]["mandatory_prompt_sentence"]
+
+    prompt_tpl_path = REPO_ROOT / "evidence" / "sft_prompt_template.txt"
+    dataset_path = REPO_ROOT / "data" / "instruction_dataset.jsonl"
+    train_path = REPO_ROOT / "data" / "instruction_train.jsonl"
+    eval_path = REPO_ROOT / "data" / "instruction_eval.jsonl"
+    report_path = REPO_ROOT / "evidence" / "sft_audit_report.json"
+
+    assert prompt_tpl_path.is_file(), f"Missing exported prompt template: {prompt_tpl_path}"
+    assert mandatory_sentence in prompt_tpl_path.read_text(encoding="utf-8"), (
+        "Mandatory verbatim Gate 6 sentence missing from evidence/sft_prompt_template.txt"
+    )
+    for p in (dataset_path, train_path, eval_path, report_path):
+        assert p.is_file(), f"Missing Part B1 deliverable: {p}"
+
+    step6b_path = REPO_ROOT / "src" / "step6b_audit_sft_dataset.py"
+    spec = importlib.util.spec_from_file_location("step6b_audit_sft_dataset", step6b_path)
+    assert spec is not None and spec.loader is not None
+    step6b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(step6b)
+
+    pairs = [
+        json.loads(line)
+        for line in dataset_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    train_pairs = [
+        json.loads(line)
+        for line in train_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    eval_pairs = [
+        json.loads(line)
+        for line in eval_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+    assert len(pairs) >= int(thresholds["min_sft_pairs"])
+    assert len(train_pairs) + len(eval_pairs) == len(pairs)
+    assert 0.75 <= (len(train_pairs) / len(pairs)) <= 0.85
+    assert 0.15 <= (len(eval_pairs) / len(pairs)) <= 0.25
+
+    min_words = int(thresholds["min_response_words"])
+    max_sents = int(thresholds["max_response_sentences"])
+    for idx, rec in enumerate(pairs):
+        assert set(rec.keys()) == {"instruction", "response"}, (
+            f"Line {idx + 1} in instruction_dataset.jsonl has unexpected keys: {set(rec.keys())}"
+        )
+        wc = step6b.count_words(rec["response"])
+        sc = step6b.count_sentences(rec["response"])
+        assert wc >= min_words, f"Pair {idx + 1} has {wc} words (< {min_words})"
+        assert 1 <= sc <= max_sents, f"Pair {idx + 1} has {sc} sentences (> {max_sents})"
 
 
-@pytest.mark.skip(reason="Enabled by Worker 6 (feat/step6-sft-dataset)")
 def test_gate_sft_max_20_percent_template_share() -> None:
-    """Gate 6: Verify no single instruction template exceeds 20% share of the SFT dataset."""
-    raise NotImplementedError("To be enabled by Worker 6 after Step 6B SFT quality audit.")
+    """Gate 6: Verify <=20% opening template cap, chart PNG, and source_doc x question_type coverage matrix."""
+    cfg = load_run_config()
+    max_cap = float(cfg["thresholds"]["max_template_share"])
+
+    dataset_path = REPO_ROOT / "data" / "instruction_dataset.jsonl"
+    chart_path = REPO_ROOT / "evidence" / "sft_template_distribution.png"
+    cov_path = REPO_ROOT / "evidence" / "sft_coverage_matrix.csv"
+    report_path = REPO_ROOT / "evidence" / "sft_audit_report.json"
+
+    assert chart_path.is_file() and chart_path.stat().st_size > 0
+    assert cov_path.is_file()
+    assert report_path.is_file()
+
+    step6b_path = REPO_ROOT / "src" / "step6b_audit_sft_dataset.py"
+    spec = importlib.util.spec_from_file_location("step6b_audit_sft_dataset", step6b_path)
+    assert spec is not None and spec.loader is not None
+    step6b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(step6b)
+
+    pairs = [
+        json.loads(line)
+        for line in dataset_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    _, _, max_share, max_label = step6b.compute_template_shares([p["instruction"] for p in pairs])
+    assert max_share <= max_cap, (
+        f"Opening template '{max_label}' share {max_share:.2%} exceeds cap {max_cap:.0%}"
+    )
+
+    with cov_path.open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) > 0
+    assert sum(int(r["factual"]) for r in rows) > 0
+    assert sum(int(r["procedural"]) for r in rows) > 0
+    assert sum(int(r["comparative"]) for r in rows) > 0
 
 
-@pytest.mark.skip(reason="Enabled by Worker 6 (feat/step6-sft-dataset)")
 def test_gate_sft_anti_verbatim_and_rougel_bounds() -> None:
-    """Gate 6: Verify SFT responses satisfy <= 8 verbatim n-gram and <= 0.55 ROUGE-L precision."""
-    raise NotImplementedError("To be enabled by Worker 6 after Step 6B SFT quality audit.")
+    """Gate 6: Verify <8 consecutive shared words, <=0.55 ROUGE-L precision, and 15-pair SME spot-check table."""
+    cfg = load_run_config()
+    max_ngram = int(cfg["thresholds"]["max_verbatim_ngram"])
+    max_rougel = float(cfg["thresholds"]["max_rougel_precision"])
+    spot_n = int(cfg["thresholds"]["spot_check_sample_size"])
+
+    metadata_path = REPO_ROOT / "data" / "instruction_metadata.jsonl"
+    report_path = REPO_ROOT / "evidence" / "sft_audit_report.json"
+    flags_path = REPO_ROOT / "evidence" / "verbatim_flags.csv"
+    sme_md_path = REPO_ROOT / "evidence" / "sme_spot_check_audit.md"
+
+    for p in (metadata_path, report_path, flags_path, sme_md_path):
+        assert p.is_file(), f"Missing Part B1 anti-verbatim/SME artifact: {p}"
+
+    step6b_path = REPO_ROOT / "src" / "step6b_audit_sft_dataset.py"
+    spec = importlib.util.spec_from_file_location("step6b_audit_sft_dataset", step6b_path)
+    assert spec is not None and spec.loader is not None
+    step6b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(step6b)
+
+    records = [
+        json.loads(line)
+        for line in metadata_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(records) > 0
+    for rec in records:
+        src = str(rec.get("source_chunk", ""))
+        if src:
+            lcs = step6b.longest_consecutive_shared_words(rec["response"], src)
+            assert lcs < max_ngram, (
+                f"Pair {rec.get('pair_id')} shares {lcs} consecutive words (>= {max_ngram})"
+            )
+        assert float(rec.get("rougel_precision", 0.0)) <= max_rougel, (
+            f"Pair {rec.get('pair_id')} ROUGE-L precision {rec.get('rougel_precision')} > {max_rougel}"
+        )
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["all_gates_pass"] is True
+    assert report["max_consecutive_shared_words_observed"] < max_ngram
+    assert report["max_rougel_precision_observed"] <= max_rougel
+    assert report["spot_check_sample_size"] == spot_n
+    assert report["spot_check_seed"] == int(cfg["seed"])
+
+    # Verify 15-pair Markdown table exists in evidence/sme_spot_check_audit.md
+    md_lines = sme_md_path.read_text(encoding="utf-8").splitlines()
+    data_rows = [ln for ln in md_lines if ln.startswith("| ") and not ln.startswith("| # ") and not ln.startswith("| :-:")]
+    assert len(data_rows) == spot_n
 
 
 @pytest.mark.skip(reason="Enabled by Worker 7 (feat/step7-qlora-sft-eval)")

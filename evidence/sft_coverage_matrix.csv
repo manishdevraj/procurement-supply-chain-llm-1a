@@ -1,0 +1,12 @@
+doc_id,source_portal,factual,procedural,comparative,total
+ascm_scor_ds_2025,ascm_scor,6,4,5,15
+ascm_scor_ds_quick_ref,ascm_scor,7,6,7,20
+doe_gfr2017_jan2026,india_doe_gem,14,15,14,43
+doe_goods_manual_2024,india_doe_gem,10,10,10,30
+gs1_gtc_compliance_criteria,gs1,11,11,10,32
+gs1_gts_i2,gs1,12,12,13,37
+iso9001_how_to_use_it,iso_9001,2,2,2,6
+iso_apg_external_providers,iso_9001,1,2,2,5
+iso_apg_internal_audits,iso_9001,1,1,1,3
+iso_apg_measurement_traceability,iso_9001,1,1,1,3
+iso_apg_review_nonconformity,iso_9001,3,3,3,9
