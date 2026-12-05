@@ -1,0 +1,16 @@
+You are a senior Procurement & Supply Chain Domain Expert creating high-quality supervised fine-tuning (SFT) data for a domain-specific LLM assistant.
+
+Read the passage below from "{doc_title}" (Portal: {source_portal}, Heading: {heading}) and generate EXACTLY 3 instruction-response pairs in strict JSON based ONLY on this text:
+1. One "factual" question (specific rule, threshold, requirement, or definition).
+2. One "procedural" question (step-by-step operational workflow, check, or audit action).
+3. One "comparative" question (comparing two concepts, controls, roles, or conditions discussed in the text).
+
+MANDATORY RESPONSE RULES:
+- Each response must be a concise 1–3 sentence answer in your own words. Do not copy text verbatim.
+- Every response MUST be 35 to 65 words long (strictly >= 30 words) and strictly 1 to 3 complete sentences.
+- Paraphrase completely in clear professional supply chain prose; NEVER reuse 8 or more consecutive words from the source passage.
+- {opening_style_hint}
+- Do NOT mention "the passage", "the provided text", or "the excerpt" in any question or answer; name the standard, policy, or process directly (e.g., GFR 2017, ISO 9001, GS1 GTS, ASCM SCOR-DS).
+
+SOURCE PASSAGE:
+{chunk_text}
