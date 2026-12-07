@@ -58,6 +58,29 @@ def select_training_precision(
     return torch_mod.float32, "float32", False, False
 
 
+def select_model_load_dtype(
+    compute_dtype: Any,
+    use_fp16: bool,
+    torch_mod: Any | None = None,
+) -> tuple[Any, str]:
+    """Select weight loading dtype compatible with PyTorch AMP GradScaler.
+
+    When mixed-precision FP16 training is enabled (e.g., Kaggle T4), PyTorch's
+    GradScaler requires master model parameters to be loaded in ``float32``
+    (loading weights directly in ``float16`` raises
+    ``ValueError: Attempting to unscale FP16 gradients``). On BF16-capable GPUs
+    (e.g., A100), GradScaler is unused and ``bfloat16`` weights load directly.
+    """
+    if torch_mod is None:
+        import torch as torch_mod  # type: ignore[no-redef]
+
+    if use_fp16:
+        return torch_mod.float32, "float32"
+    if compute_dtype == torch_mod.bfloat16:
+        return torch_mod.bfloat16, "bfloat16"
+    return torch_mod.float32, "float32"
+
+
 def validate_initial_loss(
     initial_loss: float,
     min_loss: float = INITIAL_LOSS_MIN,
@@ -352,6 +375,9 @@ def run_cpt_training(
     compute_dtype, dtype_name, use_bf16, use_fp16 = select_training_precision(
         torch_mod=torch, force_cpu=smoke_test
     )
+    load_dtype, load_dtype_name = select_model_load_dtype(
+        compute_dtype=compute_dtype, use_fp16=use_fp16, torch_mod=torch
+    )
 
     if smoke_test:
         from transformers import Qwen2Config, Qwen2ForCausalLM
@@ -399,7 +425,7 @@ def run_cpt_training(
         train_dataset = PackedParquetDataset(train_parquet, expected_block_size=block_size)
 
         tokenizer = AutoTokenizer.from_pretrained(model_name, use_fast=True)
-        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=compute_dtype)
+        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=load_dtype)
         if grad_ckpt and hasattr(model, "gradient_checkpointing_enable"):
             model.gradient_checkpointing_enable()
             model.config.use_cache = False
@@ -484,6 +510,7 @@ def run_cpt_training(
         "model_name": effective_model_name,
         "smoke_test": smoke_test,
         "compute_dtype": dtype_name,
+        "model_load_dtype": load_dtype_name,
         "bf16_supported": use_bf16,
         "optim": effective_optim,
         "block_size": train_dataset.block_size,

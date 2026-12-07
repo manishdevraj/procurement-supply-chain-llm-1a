@@ -1,53 +1,71 @@
 {
   "profile": "t4_kaggle",
-  "timestamp_utc": "2026-12-03T13:58:05Z",
+  "timestamp_utc": "2026-12-07T08:04:41Z",
   "seed": 42,
   "cpt_eval_ratio_target": 0.1,
   "stratification_key": "source_portal",
-  "train_docs": [
-    "ascm_scor_ds_2025",
+  "source_doc_count": 11,
+  "split_unit_count": 23,
+  "mega_docs_partitioned": [
     "doe_gfr2017_jan2026",
-    "doe_goods_manual_2024",
-    "gs1_gts_i2",
+    "doe_goods_manual_2024"
+  ],
+  "train_docs": [
+    "ascm_scor_ds_quick_ref",
+    "doe_gfr2017_jan2026__sec01",
+    "doe_gfr2017_jan2026__sec02",
+    "doe_gfr2017_jan2026__sec03",
+    "doe_gfr2017_jan2026__sec04",
+    "doe_goods_manual_2024__ch02",
+    "doe_goods_manual_2024__ch03",
+    "doe_goods_manual_2024__ch04",
+    "doe_goods_manual_2024__ch05",
+    "doe_goods_manual_2024__ch06",
+    "doe_goods_manual_2024__ch07",
+    "doe_goods_manual_2024__ch08",
+    "doe_goods_manual_2024__ch09",
+    "doe_goods_manual_2024__ch10",
+    "gs1_gtc_compliance_criteria",
     "iso9001_how_to_use_it",
     "iso_apg_external_providers",
     "iso_apg_internal_audits",
-    "iso_apg_measurement_traceability"
-  ],
-  "eval_docs": [
-    "ascm_scor_ds_quick_ref",
-    "gs1_gtc_compliance_criteria",
     "iso_apg_review_nonconformity"
   ],
+  "eval_docs": [
+    "ascm_scor_ds_2025",
+    "doe_goods_manual_2024__ch01",
+    "gs1_gts_i2",
+    "iso_apg_measurement_traceability"
+  ],
   "overlap_doc_ids": [],
-  "train_doc_count": 8,
-  "eval_doc_count": 3,
-  "train_token_share": 0.8978,
-  "eval_token_share": 0.1022,
+  "train_doc_count": 19,
+  "eval_doc_count": 4,
+  "train_token_share": 0.8394,
+  "eval_token_share": 0.1606,
   "portal_split_summary": {
     "ascm_scor": {
       "train_docs": 1,
       "eval_docs": 1,
-      "train_tokens": 5781,
-      "eval_tokens": 7909
+      "train_tokens": 7909,
+      "eval_tokens": 5781
     },
     "gs1": {
       "train_docs": 1,
       "eval_docs": 1,
-      "train_tokens": 27559,
-      "eval_tokens": 37425
+      "train_tokens": 37425,
+      "eval_tokens": 27559
     },
     "india_doe_gem": {
-      "train_docs": 2,
-      "eval_docs": 0,
-      "train_tokens": 381028,
-      "eval_tokens": 0
+      "train_docs": 13,
+      "eval_docs": 1,
+      "train_tokens": 340172,
+      "eval_tokens": 40875
     },
     "iso_9001": {
       "train_docs": 4,
       "eval_docs": 1,
-      "train_tokens": 6149,
-      "eval_tokens": 2525
+      "train_tokens": 7683,
+      "eval_tokens": 991
     }
   }
 }

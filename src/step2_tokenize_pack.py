@@ -16,6 +16,7 @@ import argparse
 import csv
 import json
 import random
+import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +26,10 @@ import yaml
 
 DEFAULT_CONFIG_PATH = Path("configs/run_config.yaml")
 VALID_PROFILES = ("t4_kaggle", "a100_bits")
+
+MEGA_DOC_WORD_SHARE_THRESHOLD = 0.15
+TARGET_SECTION_WORDS = 18000
+BODY_CHAPTER_RE = re.compile(r"(?m)^\s*Chapter\s+(\d+)\s*[:\-–]\s*(.+)$")
 
 
 def load_config(config_path: Path) -> dict[str, Any]:
@@ -42,6 +47,108 @@ def load_portal_map(manifest_path: Path) -> dict[str, str]:
         }
 
 
+def _split_text_into_logical_sections(
+    doc_id: str,
+    text: str,
+    target_section_words: int = TARGET_SECTION_WORDS,
+) -> list[tuple[str, str]]:
+    """Split a mega-document cleanly at logical Chapter headings or paragraph boundaries.
+
+    1. First detects body-level ``Chapter N: ...`` headings (ignoring TOC lines
+       in the leading 10% of the file and deduplicating running page headers by
+       keeping the first body occurrence of each chapter number).
+    2. If fewer than 3 body chapters are detected, partitions cleanly along
+       ``\\n\\n`` paragraph boundaries into contiguous ~``target_section_words``
+       sections without splitting mid-paragraph.
+    """
+    min_body_pos = int(len(text) * 0.05)
+    first_body_pos: dict[int, int] = {}
+    for match in BODY_CHAPTER_RE.finditer(text):
+        ch_num = int(match.group(1))
+        pos = match.start()
+        if pos >= min_body_pos and ch_num not in first_body_pos:
+            # Skip tightly clustered TOC lines (< 1500 chars apart)
+            if first_body_pos and (pos - max(first_body_pos.values())) < 1500:
+                continue
+            first_body_pos[ch_num] = pos
+
+    ordered_chapters = sorted(first_body_pos.items(), key=lambda kv: kv[1])
+    if len(ordered_chapters) >= 3:
+        sections: list[tuple[str, str]] = []
+        for idx, (ch_num, start_pos) in enumerate(ordered_chapters):
+            slice_start = 0 if idx == 0 else start_pos
+            slice_end = ordered_chapters[idx + 1][1] if idx + 1 < len(ordered_chapters) else len(text)
+            chunk = text[slice_start:slice_end].strip()
+            if chunk:
+                sections.append((f"{doc_id}__ch{ch_num:02d}", chunk))
+        if len(sections) >= 2:
+            return sections
+
+    # Fallback: contiguous paragraph-boundary partitioning
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", text) if p.strip()]
+    if not paragraphs:
+        return [(doc_id, text)]
+
+    total_words = sum(len(p.split()) for p in paragraphs)
+    n_parts = max(2, int(round(total_words / max(1, target_section_words))))
+    words_per_part = max(1, total_words / n_parts)
+
+    parts: list[tuple[str, str]] = []
+    buf: list[str] = []
+    buf_words = 0
+    for para in paragraphs:
+        p_words = len(para.split())
+        if buf and (buf_words + p_words) > words_per_part and len(parts) < (n_parts - 1):
+            parts.append((f"{doc_id}__sec{len(parts) + 1:02d}", "\n\n".join(buf)))
+            buf = [para]
+            buf_words = p_words
+        else:
+            buf.append(para)
+            buf_words += p_words
+    if buf:
+        parts.append((f"{doc_id}__sec{len(parts) + 1:02d}", "\n\n".join(buf)))
+    return parts if len(parts) >= 2 else [(doc_id, text)]
+
+
+def partition_mega_documents(
+    raw_docs: dict[str, str],
+    portal_by_doc: dict[str, str],
+    max_doc_share: float = MEGA_DOC_WORD_SHARE_THRESHOLD,
+    target_section_words: int = TARGET_SECTION_WORDS,
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """Partition oversized mega-manuals into logical chapter/section units before splitting.
+
+    Prevents a single giant portal manual (e.g., GFR 2017 or DoE Goods Manual)
+    from exceeding the entire 10% eval budget and forcing its portal to 0% eval
+    representation. Normal-sized documents remain untouched as single units.
+    """
+    word_counts = {doc_id: len(txt.split()) for doc_id, txt in raw_docs.items()}
+    total_words = max(1, sum(word_counts.values()))
+
+    unit_texts: dict[str, str] = {}
+    unit_portals: dict[str, str] = {}
+    parent_by_unit: dict[str, str] = {}
+
+    for doc_id in sorted(raw_docs.keys()):
+        txt = raw_docs[doc_id]
+        portal = portal_by_doc.get(doc_id, "unknown")
+        share = word_counts[doc_id] / total_words
+        if share > max_doc_share and word_counts[doc_id] >= target_section_words * 2:
+            sections = _split_text_into_logical_sections(
+                doc_id, txt, target_section_words=target_section_words
+            )
+            for unit_id, unit_txt in sections:
+                unit_texts[unit_id] = unit_txt
+                unit_portals[unit_id] = portal
+                parent_by_unit[unit_id] = doc_id
+        else:
+            unit_texts[doc_id] = txt
+            unit_portals[doc_id] = portal
+            parent_by_unit[doc_id] = doc_id
+
+    return unit_texts, unit_portals, parent_by_unit
+
+
 def stratified_whole_doc_split(
     doc_ids: list[str],
     portal_by_doc: dict[str, str],
@@ -50,13 +157,15 @@ def stratified_whole_doc_split(
     seed: int = 42,
     block_size: int = 512,
 ) -> tuple[list[str], list[str], dict[str, dict[str, int]]]:
-    """Perform a whole-document train/eval split stratified by source_portal.
+    """Perform a whole-unit train/eval split stratified across every source_portal.
 
     Guarantees:
-    - Zero document overlap between train and eval.
-    - Every portal with >= 2 docs keeps at least 1 doc in train.
-    - Eval split stays close to ``eval_ratio`` (~10%) by document/token count while
-      having at least 1 whole document and >= 1 full packed sequence whenever possible.
+    - Zero overlap between train and eval units.
+    - Every eligible portal (>= 2 units) is represented in BOTH train AND eval,
+      prioritizing portals by token volume so dominant portals (e.g.,
+      ``india_doe_gem``) are never excluded from eval.
+    - Each eligible portal contributes ~``eval_ratio`` (~10%) of its tokens
+      (minimum 1 unit, always leaving >= 1 unit in train).
     """
     if len(doc_ids) < 2:
         raise ValueError(f"Need at least 2 documents to split train/eval; got {len(doc_ids)}.")
@@ -69,49 +178,56 @@ def stratified_whole_doc_split(
     for portal in sorted(by_portal.keys()):
         rng.shuffle(by_portal[portal])
 
-    total_tokens = sum(doc_token_counts[d] for d in doc_ids)
-    target_eval_tokens = max(block_size, int(round(total_tokens * eval_ratio)))
-    target_eval_docs = max(1, int(round(len(doc_ids) * eval_ratio)))
-
-    # Eligible portals have >= 2 docs so every portal remains represented in train
+    # Eligible portals have >= 2 units so every portal remains represented in train & eval
     eligible_portals = [p for p in sorted(by_portal.keys()) if len(by_portal[p]) >= 2]
-    # Order eligible portals deterministically by doc count desc, then portal name
-    eligible_portals.sort(key=lambda p: (-len(by_portal[p]), p))
+    # Order eligible portals by total token volume descending (largest portal first)
+    eligible_portals.sort(
+        key=lambda p: (-sum(doc_token_counts[d] for d in by_portal[p]), p)
+    )
 
     eval_docs: list[str] = []
-    eval_tokens = 0
-    used_portals: set[str] = set()
 
-    # Pass 1: stratified pick (at most 1 doc per eligible portal first) aiming near target_eval_tokens
     for portal in eligible_portals:
-        if len(eval_docs) >= target_eval_docs and eval_tokens >= target_eval_tokens:
-            break
-        candidates = by_portal[portal]
-        remaining_budget = max(block_size, target_eval_tokens - eval_tokens)
-        # Pick the candidate whose token length best approaches the remaining eval budget
-        # while leaving at least 1 doc in train for this portal.
-        best_doc = min(
-            candidates,
-            key=lambda d: (
-                abs(doc_token_counts[d] - remaining_budget),
-                d,
-            ),
+        candidates = list(by_portal[portal])
+        portal_tokens = sum(doc_token_counts[d] for d in candidates)
+        portal_eval_target = max(block_size, int(round(portal_tokens * eval_ratio)))
+
+        # Pick 1+ units (leaving >= 1 unit in train) closest to portal_eval_target
+        chosen_for_portal: list[str] = []
+        chosen_tokens = 0
+        remaining = list(candidates)
+
+        # First pick: single unit closest to portal_eval_target (preferring units <= 50% of portal)
+        feasible_first = [d for d in remaining if doc_token_counts[d] <= portal_tokens * 0.55]
+        pool = feasible_first if feasible_first else remaining
+        first_doc = min(
+            pool,
+            key=lambda d: (abs(doc_token_counts[d] - portal_eval_target), doc_token_counts[d], d),
         )
-        # Avoid allocating a massive document (> 25% of corpus) if smaller options exist
-        if (
-            doc_token_counts[best_doc] > total_tokens * 0.25
-            and any(doc_token_counts[c] <= total_tokens * 0.25 for c in candidates)
-        ):
-            smaller = [c for c in candidates if doc_token_counts[c] <= total_tokens * 0.25]
-            best_doc = min(smaller, key=lambda d: (abs(doc_token_counts[d] - remaining_budget), d))
+        chosen_for_portal.append(first_doc)
+        chosen_tokens += doc_token_counts[first_doc]
+        remaining.remove(first_doc)
 
-        eval_docs.append(best_doc)
-        eval_tokens += doc_token_counts[best_doc]
-        used_portals.add(portal)
-        if eval_tokens >= target_eval_tokens * 0.85:
-            break
+        # Optional additional picks for large multi-chapter portals if still well below portal target
+        while len(remaining) >= 2 and chosen_tokens < portal_eval_target * 0.70:
+            deficit = portal_eval_target - chosen_tokens
+            next_doc = min(
+                remaining,
+                key=lambda d: (abs(doc_token_counts[d] - deficit), doc_token_counts[d], d),
+            )
+            # Only add if doing so gets us closer to portal_eval_target
+            if abs((chosen_tokens + doc_token_counts[next_doc]) - portal_eval_target) < abs(
+                chosen_tokens - portal_eval_target
+            ):
+                chosen_for_portal.append(next_doc)
+                chosen_tokens += doc_token_counts[next_doc]
+                remaining.remove(next_doc)
+            else:
+                break
 
-    # Fallback if no portal had >= 2 docs
+        eval_docs.extend(chosen_for_portal)
+
+    # Fallback if no portal had >= 2 units
     if not eval_docs:
         smallest_doc = min(doc_ids, key=lambda d: (doc_token_counts[d], d))
         eval_docs.append(smallest_doc)
@@ -224,15 +340,21 @@ def run_tokenize_and_pack(
 
     portal_by_doc = load_portal_map(manifest_path)
 
+    raw_docs: dict[str, str] = {
+        txt_path.stem: txt_path.read_text(encoding="utf-8") for txt_path in txt_files
+    }
+    unit_texts, unit_portals, parent_by_unit = partition_mega_documents(
+        raw_docs=raw_docs,
+        portal_by_doc=portal_by_doc,
+    )
+
     tokenized_docs: dict[str, list[int]] = {}
     doc_token_counts: dict[str, int] = {}
-    for txt_path in txt_files:
-        doc_id = txt_path.stem
-        text = txt_path.read_text(encoding="utf-8")
-        ids = tokenizer.encode(text, add_special_tokens=False)
-        tokenized_docs[doc_id] = [int(t) for t in ids]
-        # Include the 2 boundary tokens (BOS + EOS) in per-doc token accounting
-        doc_token_counts[doc_id] = len(ids) + 2
+    for unit_id in sorted(unit_texts.keys()):
+        ids = tokenizer.encode(unit_texts[unit_id], add_special_tokens=False)
+        tokenized_docs[unit_id] = [int(t) for t in ids]
+        # Include the 2 boundary tokens (BOS + EOS) in per-unit token accounting
+        doc_token_counts[unit_id] = len(ids) + 2
 
     # Confirm pretrained tokenizer vocab remained completely untouched
     assert len(tokenizer) == vocab_size, "Tokenizer vocabulary size changed unexpectedly!"
@@ -240,7 +362,7 @@ def run_tokenize_and_pack(
     doc_ids = sorted(tokenized_docs.keys())
     train_docs, eval_docs, portal_summary = stratified_whole_doc_split(
         doc_ids=doc_ids,
-        portal_by_doc=portal_by_doc,
+        portal_by_doc=unit_portals,
         doc_token_counts=doc_token_counts,
         eval_ratio=eval_ratio,
         seed=seed,
@@ -279,6 +401,14 @@ def run_tokenize_and_pack(
     total_tokens = train_stream_tokens + eval_stream_tokens
     doc_lengths_arr = np.array([doc_token_counts[d] for d in doc_ids], dtype=np.float64)
 
+    partitioned_parents = sorted(
+        {
+            parent
+            for unit_id, parent in parent_by_unit.items()
+            if unit_id != parent
+        }
+    )
+
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     split_manifest: dict[str, Any] = {
         "profile": profile,
@@ -286,6 +416,9 @@ def run_tokenize_and_pack(
         "seed": seed,
         "cpt_eval_ratio_target": eval_ratio,
         "stratification_key": "source_portal",
+        "source_doc_count": len(raw_docs),
+        "split_unit_count": len(doc_ids),
+        "mega_docs_partitioned": partitioned_parents,
         "train_docs": train_docs,
         "eval_docs": eval_docs,
         "overlap_doc_ids": overlap_doc_ids,
@@ -307,6 +440,7 @@ def run_tokenize_and_pack(
         "bos_fallback_note": bos_fallback_note,
         "seed": seed,
         "block_size": block_size,
+        "source_docs": len(raw_docs),
         "total_docs": len(doc_ids),
         "total_tokens": total_tokens,
         "train_tokens": train_stream_tokens,
@@ -336,17 +470,19 @@ def run_tokenize_and_pack(
     split_manifest_path.write_text(json.dumps(split_manifest, indent=2) + "\n", encoding="utf-8")
     token_stats_path.write_text(json.dumps(token_stats, indent=2) + "\n", encoding="utf-8")
 
+    eval_set = set(eval_docs)
     with split_csv_path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(
-            fh, fieldnames=["doc_id", "source_portal", "split", "token_count"]
+            fh, fieldnames=["doc_id", "parent_doc_id", "source_portal", "split", "token_count"]
         )
         writer.writeheader()
         for d in doc_ids:
             writer.writerow(
                 {
                     "doc_id": d,
-                    "source_portal": portal_by_doc.get(d, "unknown"),
-                    "split": "eval" if d in set(eval_docs) else "train",
+                    "parent_doc_id": parent_by_unit.get(d, d),
+                    "source_portal": unit_portals.get(d, "unknown"),
+                    "split": "eval" if d in eval_set else "train",
                     "token_count": doc_token_counts[d],
                 }
             )

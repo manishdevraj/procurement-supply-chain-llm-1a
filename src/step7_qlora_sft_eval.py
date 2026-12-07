@@ -344,6 +344,61 @@ def plot_qlora_loss_curve(log_history: list[dict[str, Any]], out_path: Path) -> 
     return csv_rows, final_train, final_eval
 
 
+def build_chatml_eos_token_ids(tokenizer: Any) -> int | list[int]:
+    """Return EOS token ID(s) including both tokenizer.eos_token_id and ChatML <|im_end|>.
+
+    Base Qwen2.5 checkpoints set ``eos_token_id`` to ``<|endoftext|>`` (151643)
+    while ChatML assistant turns terminate with ``<|im_end|>`` (151645). Passing
+    both IDs to ``model.generate(eos_token_id=...)`` ensures generation stops
+    cleanly at the end of the assistant turn instead of hallucinating follow-up turns.
+    """
+    eos_ids: list[int] = []
+    base_eos = getattr(tokenizer, "eos_token_id", None)
+    if isinstance(base_eos, list):
+        for tid in base_eos:
+            if isinstance(tid, int) and tid >= 0 and tid not in eos_ids:
+                eos_ids.append(tid)
+    elif isinstance(base_eos, int) and base_eos >= 0:
+        eos_ids.append(base_eos)
+
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+    convert_fn = getattr(tokenizer, "convert_tokens_to_ids", None)
+    if callable(convert_fn):
+        for stop_tok in ("<|im_end|>", "<|eot_id|>"):
+            tid = convert_fn(stop_tok)
+            if isinstance(tid, int) and tid >= 0 and tid != unk_id and tid not in eos_ids:
+                eos_ids.append(tid)
+
+    if not eos_ids:
+        raise ValueError("Tokenizer does not define any valid EOS or ChatML stop token ID.")
+    return eos_ids[0] if len(eos_ids) == 1 else eos_ids
+
+
+def _restore_model_for_inference(model: Any) -> None:
+    """Set eval mode, disable gradient checkpointing, and restore use_cache=True before generation."""
+    model.eval()
+    candidates = [model]
+    if hasattr(model, "get_base_model"):
+        try:
+            candidates.append(model.get_base_model())
+        except Exception:
+            pass
+    if hasattr(model, "base_model"):
+        candidates.append(model.base_model)
+        if hasattr(model.base_model, "model"):
+            candidates.append(model.base_model.model)
+
+    for obj in candidates:
+        if hasattr(obj, "gradient_checkpointing_disable"):
+            try:
+                obj.gradient_checkpointing_disable()
+            except Exception:
+                pass
+        cfg = getattr(obj, "config", None)
+        if cfg is not None and hasattr(cfg, "use_cache"):
+            cfg.use_cache = True
+
+
 def run_chatml_greedy_eval(
     model: Any,
     tokenizer: Any,
@@ -359,12 +414,20 @@ def run_chatml_greedy_eval(
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
-    model.eval()
+    tokenizer, _ = ensure_chatml_template(tokenizer)
+    _restore_model_for_inference(model)
+
     pad_id = (
         tokenizer.pad_token_id
         if getattr(tokenizer, "pad_token_id", None) is not None
         else tokenizer.eos_token_id
     )
+    eos_token_id = build_chatml_eos_token_ids(tokenizer)
+
+    try:
+        target_device = next(model.parameters()).device
+    except StopIteration:
+        target_device = device_str
 
     outputs: dict[str, str] = {}
     with torch.no_grad():
@@ -374,7 +437,7 @@ def run_chatml_greedy_eval(
                 messages, tokenize=False, add_generation_prompt=True
             )
             encoded = tokenizer(formatted, return_tensors="pt")
-            encoded = {k: v.to(device_str) for k, v in encoded.items()}
+            encoded = {k: v.to(target_device) for k, v in encoded.items()}
             input_len = int(encoded["input_ids"].shape[-1])
 
             gen_ids = model.generate(
@@ -382,7 +445,8 @@ def run_chatml_greedy_eval(
                 max_new_tokens=max_new_tokens,
                 do_sample=False,
                 pad_token_id=pad_id,
-                eos_token_id=tokenizer.eos_token_id,
+                eos_token_id=eos_token_id,
+                use_cache=True,
             )
             new_tokens = gen_ids[0][input_len:]
             outputs[str(item["id"])] = tokenizer.decode(
@@ -706,6 +770,7 @@ def run_step7_qlora_sft_eval(
         "tokenizer_vocab_size": vocab_size,
         "chat_template_format": "ChatML",
         "chatml_template_attached": chatml_attached,
+        "generation_eos_token_ids": build_chatml_eos_token_ids(tokenizer),
         "sft_train_pairs": len(train_records),
         "sft_eval_pairs": len(eval_records),
         "sft_lr": sft_lr,
