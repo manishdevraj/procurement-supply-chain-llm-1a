@@ -515,6 +515,36 @@ def test_gate_cpt_loss_and_ppl_reduction(tmp_path: Path) -> None:
         "float32",
     )
 
+    # 3c. T4 VRAM guard: cpt_freeze_embeddings freezes input/output embeddings while keeping decoder layers trainable
+    run_cfg = yaml.safe_load((REPO_ROOT / "configs" / "run_config.yaml").read_text(encoding="utf-8"))
+    assert run_cfg["profiles"]["t4_kaggle"]["cpt_freeze_embeddings"] is True
+    assert run_cfg["profiles"]["a100_bits"]["cpt_freeze_embeddings"] is False
+
+    class _MockParam:
+        def __init__(self, n: int) -> None:
+            self._n = n
+            self.requires_grad = True
+
+        def numel(self) -> int:
+            return self._n
+
+    embed_p = _MockParam(1000)
+    decoder_p = _MockParam(5000)
+    mock_embed_mod = SimpleNamespace(parameters=lambda: [embed_p])
+    mock_model = SimpleNamespace(
+        get_input_embeddings=lambda: mock_embed_mod,
+        get_output_embeddings=lambda: mock_embed_mod,  # tied embeddings
+        parameters=lambda: [embed_p, decoder_p],
+    )
+    freeze_stats = step4.apply_embedding_freeze(mock_model, freeze_embeddings=True)
+    assert embed_p.requires_grad is False
+    assert decoder_p.requires_grad is True
+    assert freeze_stats == {
+        "total_params": 6000,
+        "trainable_params": 5000,
+        "frozen_embedding_params": 1000,
+    }
+
     # 4. LossLoggingCallback writes CSV every 10 steps (+ initial step) and checks initial loss
     log_csv = tmp_path / "cpt_loss_log.csv"
     cb = step4.LossLoggingCallback(csv_path=log_csv, log_every_n_steps=10, check_initial_loss=True)
