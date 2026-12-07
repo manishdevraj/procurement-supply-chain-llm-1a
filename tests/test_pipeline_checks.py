@@ -273,6 +273,22 @@ def test_gate_min_300_cleaned_pages() -> None:
         content = txt_file.read_text(encoding="utf-8").strip()
         assert len(content) > 0, f"Empty cleaned corpus file: {txt_file}"
 
+    # Verify Step 1 bottom-k MinHash deduplication is shift-invariant (catches near-dup with early-sorted insertion)
+    step1_spec = importlib.util.spec_from_file_location(
+        "step1_extract_clean", REPO_ROOT / "src" / "step1_extract_clean.py"
+    )
+    assert step1_spec is not None and step1_spec.loader is not None
+    step1_mod = importlib.util.module_from_spec(step1_spec)
+    step1_spec.loader.exec_module(step1_mod)
+
+    base_words = [f"token{i:03d}" for i in range(80)]
+    page_a = " ".join(base_words)
+    # Prepend 1 early-alphabetical 5-gram to shift sorted n-gram indices while keeping > 90% Jaccard
+    page_b = "aaaaa bbbbb ccccc ddddd eeeee " + page_a
+    deduped, dedup_stats = step1_mod.filter_deduplicate({"doc_a": [page_a], "doc_b": [page_b]})
+    assert dedup_stats["near_jaccard_dropped"] == 1
+    assert sum(len(v) for v in deduped.values()) == 1
+
 
 def test_gate_zero_train_eval_doc_overlap() -> None:
     """Gate 2: Verify whole-document stratified split before packing has zero train/eval doc overlap."""
@@ -294,6 +310,15 @@ def test_gate_zero_train_eval_doc_overlap() -> None:
     )
     assert split_manifest["overlap_doc_ids"] == []
     assert split_manifest["stratification_key"] == "source_portal"
+
+    # Verify every portal with >= 2 units (including india_doe_gem) is represented in BOTH train and eval
+    portal_summary = split_manifest["portal_split_summary"]
+    assert "india_doe_gem" in portal_summary
+    for portal, p_stats in portal_summary.items():
+        if (p_stats["train_docs"] + p_stats["eval_docs"]) >= 2:
+            assert p_stats["train_docs"] >= 1, f"Portal {portal} missing from train_docs"
+            assert p_stats["eval_docs"] >= 1, f"Portal {portal} missing from eval_docs"
+            assert p_stats["eval_tokens"] > 0, f"Portal {portal} has 0 eval tokens"
 
     # Verify token stats completeness and BOS/EOS documentation
     assert token_stats["total_tokens"] > 0
@@ -474,6 +499,21 @@ def test_gate_cpt_loss_and_ppl_reduction(tmp_path: Path) -> None:
         step4.validate_initial_loss(10.8)
     with pytest.raises(AssertionError, match="Gate 5 FAILED"):
         step4.validate_initial_loss(0.4)
+
+    # 3b. T4 GradScaler guard: FP16 AMP training MUST load master weights in float32 (not float16)
+    mock_torch = SimpleNamespace(bfloat16="bf16_dt", float16="fp16_dt", float32="fp32_dt")
+    assert step4.select_model_load_dtype("fp16_dt", use_fp16=True, torch_mod=mock_torch) == (
+        "fp32_dt",
+        "float32",
+    )
+    assert step4.select_model_load_dtype("bf16_dt", use_fp16=False, torch_mod=mock_torch) == (
+        "bf16_dt",
+        "bfloat16",
+    )
+    assert step4.select_model_load_dtype("fp32_dt", use_fp16=False, torch_mod=mock_torch) == (
+        "fp32_dt",
+        "float32",
+    )
 
     # 4. LossLoggingCallback writes CSV every 10 steps (+ initial step) and checks initial loss
     log_csv = tmp_path / "cpt_loss_log.csv"
@@ -705,12 +745,17 @@ def test_gate_qlora_sft_comparative_eval_complete(tmp_path: Path) -> None:
     assert step7.select_qlora_precision(_mock_torch(True, False)) == ("fp16_dt", "float16", False, True, "cuda")
     assert step7.select_qlora_precision(_mock_torch(False, False)) == ("fp32_dt", "float32", False, False, "cpu")
 
-    # 3. ChatML template attachment without mutating vocab size
+    # 3. ChatML template attachment without mutating vocab size + <|im_end|> EOS stopping + use_cache restore
     class _FakeTok:
         def __init__(self) -> None:
             self.chat_template = None
             self.pad_token = None
             self.eos_token = "<|endoftext|>"
+            self.eos_token_id = 151643
+            self.unk_token_id = None
+
+        def convert_tokens_to_ids(self, token: str) -> int | None:
+            return {"<|im_end|>": 151645}.get(token)
 
         def __len__(self) -> int:
             return 151665
@@ -719,6 +764,27 @@ def test_gate_qlora_sft_comparative_eval_complete(tmp_path: Path) -> None:
     assert attached is True
     assert "<|im_start|>" in tok.chat_template
     assert len(tok) == 151665
+    assert step7.build_chatml_eos_token_ids(tok) == [151643, 151645]
+
+    class _FakePeftModel:
+        def __init__(self) -> None:
+            self.eval_called = False
+            self.gc_disabled = False
+            self.config = SimpleNamespace(use_cache=False)
+            self.base_model = SimpleNamespace(config=SimpleNamespace(use_cache=False))
+
+        def eval(self) -> None:
+            self.eval_called = True
+
+        def gradient_checkpointing_disable(self) -> None:
+            self.gc_disabled = True
+
+    fake_peft = _FakePeftModel()
+    step7._restore_model_for_inference(fake_peft)
+    assert fake_peft.eval_called is True
+    assert fake_peft.gc_disabled is True
+    assert fake_peft.config.use_cache is True
+    assert fake_peft.base_model.config.use_cache is True
 
     # 4. Conversational SFT formatting
     sample_jsonl = tmp_path / "sample_sft.jsonl"
@@ -824,7 +890,9 @@ def test_gate_qlora_sft_comparative_eval_complete(tmp_path: Path) -> None:
     except ImportError:
         pass
 
-    # 6. Master notebook JSON validity & required structure
+    # 6. Master notebook JSON validity & required structure (works for BOTH t4_kaggle and a100_bits!)
+    import re as _re
+
     nb_path = REPO_ROOT / "notebooks" / "Assignment_1A_Final.ipynb"
     assert nb_path.is_file(), f"Missing master submission notebook: {nb_path}"
     nb_data = json.loads(nb_path.read_text(encoding="utf-8"))
@@ -832,12 +900,42 @@ def test_gate_qlora_sft_comparative_eval_complete(tmp_path: Path) -> None:
     assert isinstance(nb_data["cells"], list) and len(nb_data["cells"]) >= 15
 
     all_nb_text = "\n".join("".join(c.get("source", [])) for c in nb_data["cells"])
-    assert 'PROFILE = "t4_kaggle"' in all_nb_text
+    assert _re.search(r'PROFILE\s*=\s*["\'](t4_kaggle|a100_bits)["\']', all_nb_text), (
+        'Notebook must define PROFILE = "t4_kaggle" or PROFILE = "a100_bits".'
+    )
     assert "[TEAM / SME INFERENCE REQUIRED]" in all_nb_text
     assert "step1_extract_clean" in all_nb_text
     assert "step7_qlora_sft_eval" in all_nb_text
     assert "three_stage_eval.json" in all_nb_text
     assert "sme_spot_check_audit.md" in all_nb_text
+    assert "--embed-images" in all_nb_text
+
+    # 6b. Step 6B SME spot-check guard MUST preserve completed SME reviews by default
+    step6b_spec = importlib.util.spec_from_file_location(
+        "step6b_audit_sft_dataset", REPO_ROOT / "src" / "step6b_audit_sft_dataset.py"
+    )
+    assert step6b_spec is not None and step6b_spec.loader is not None
+    step6b_mod = importlib.util.module_from_spec(step6b_spec)
+    step6b_spec.loader.exec_module(step6b_mod)
+
+    sme_file = tmp_path / "sme_spot_check_audit.md"
+    dummy_samples = [
+        {
+            "pair_id": "p1",
+            "source_portal": "india_doe_gem",
+            "doc_id": "doe_gfr2017_jan2026",
+            "question_type": "factual",
+            "instruction": "Q?",
+            "response": "A.",
+        }
+    ]
+    assert step6b_mod.write_sme_spot_check_markdown(dummy_samples, sme_file, seed=42) is True
+    # Simulate an SME completing the review row
+    reviewed_content = sme_file.read_text(encoding="utf-8").replace("_Pending SME_", "PASS")
+    sme_file.write_text(reviewed_content, encoding="utf-8")
+    # Re-running with preserve_completed=True MUST NOT wipe the completed verdict
+    assert step6b_mod.write_sme_spot_check_markdown(dummy_samples, sme_file, seed=42, preserve_completed=True) is False
+    assert "PASS" in sme_file.read_text(encoding="utf-8")
 
     # 7. Validate committed GPU Step 7 artifacts if present
     qlora_params_path = REPO_ROOT / "evidence" / "qlora_params.json"

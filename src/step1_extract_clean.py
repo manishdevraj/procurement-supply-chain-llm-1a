@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import heapq
 import json
 import re
 import unicodedata
@@ -30,6 +31,7 @@ MIN_PAGE_WORDS = 50
 MIN_DOC_WORDS = 300
 NEAR_DUP_NGRAM = 5
 NEAR_DUP_JACCARD_THRESHOLD = 0.85
+MINHASH_BOTTOM_K = 64
 
 PAGE_NUM_RE = re.compile(
     r"^\s*(?:page\s*\d+(?:\s*(?:of|/)\s*\d+)?|[-–—]?\s*\d+\s*[-–—]?|\d+\s*/\s*\d+)\s*$",
@@ -148,16 +150,40 @@ def _five_grams(tokens: list[str], n: int = NEAR_DUP_NGRAM) -> frozenset[tuple[s
     return frozenset(tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1))
 
 
+def minhash_bottom_k_signature(
+    grams: frozenset[tuple[str, ...]],
+    k: int = MINHASH_BOTTOM_K,
+) -> tuple[int, ...]:
+    """Compute a deterministic, shift-invariant bottom-k MinHash signature over n-grams.
+
+    Each n-gram is mapped to a 64-bit BLAKE2b hash and the ``k`` smallest hash
+    values are retained. Unlike stride sampling (``sorted(grams)[::step]``),
+    inserting or deleting a single early-sorted n-gram cannot shift all selected
+    keys and miss near-duplicates.
+    """
+    if not grams:
+        return ()
+    hashes = (
+        int.from_bytes(
+            hashlib.blake2b(" ".join(g).encode("utf-8"), digest_size=8).digest(),
+            "big",
+        )
+        for g in grams
+    )
+    return tuple(heapq.nsmallest(k, hashes))
+
+
 def filter_deduplicate(
     docs_pages: dict[str, list[str]],
     ngram_size: int = NEAR_DUP_NGRAM,
     jaccard_threshold: float = NEAR_DUP_JACCARD_THRESHOLD,
+    bottom_k: int = MINHASH_BOTTOM_K,
 ) -> tuple[dict[str, list[str]], dict[str, int]]:
-    """Filter (c): Exact SHA-256 + near-duplicate 5-gram Jaccard (> 0.85) deduplication."""
+    """Filter (c): Exact SHA-256 + bottom-k MinHash shortlisted exact 5-gram Jaccard (> 0.85) dedup."""
     seen_hashes: set[str] = set()
     retained_grams: list[frozenset[tuple[str, ...]]] = []
-    # Map representative n-grams to candidate retained page indices for fast lookup
-    inverted_index: dict[tuple[str, ...], list[int]] = {}
+    # Map bottom-k 64-bit MinHash values to candidate retained page indices
+    inverted_index: dict[int, list[int]] = {}
 
     exact_dropped = 0
     near_dropped = 0
@@ -175,15 +201,13 @@ def filter_deduplicate(
 
             grams = _five_grams(tokens, n=ngram_size)
             n_grams = len(grams)
+            signature = minhash_bottom_k_signature(grams, k=bottom_k)
             is_near_dup = False
 
             if n_grams > 0 and retained_grams:
-                # Sample deterministic anchor n-grams to shortlist candidates
-                sorted_grams = sorted(grams)
-                step = max(1, len(sorted_grams) // 25)
                 candidate_ids: set[int] = set()
-                for g in sorted_grams[::step]:
-                    for idx in inverted_index.get(g, ()):
+                for h_val in signature:
+                    for idx in inverted_index.get(h_val, ()):
                         candidate_ids.add(idx)
 
                 for idx in candidate_ids:
@@ -205,11 +229,8 @@ def filter_deduplicate(
             seen_hashes.add(digest)
             new_idx = len(retained_grams)
             retained_grams.append(grams)
-            if grams:
-                sorted_grams = sorted(grams)
-                step = max(1, len(sorted_grams) // 25)
-                for g in sorted_grams[::step]:
-                    inverted_index.setdefault(g, []).append(new_idx)
+            for h_val in signature:
+                inverted_index.setdefault(h_val, []).append(new_idx)
             kept_pages.append(page)
 
         if kept_pages:

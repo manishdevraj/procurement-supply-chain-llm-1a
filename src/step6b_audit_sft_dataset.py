@@ -281,8 +281,29 @@ def sample_sme_spot_check(
     return selected
 
 
-def write_sme_spot_check_markdown(samples: list[dict[str, Any]], out_path: Path, seed: int) -> None:
-    """Write a clean, ready-to-fill human SME spot-check Markdown review table."""
+def write_sme_spot_check_markdown(
+    samples: list[dict[str, Any]],
+    out_path: Path,
+    seed: int,
+    preserve_completed: bool = True,
+) -> bool:
+    """Write a clean, ready-to-fill human SME spot-check Markdown review table.
+
+    Returns ``True`` if the file was written/updated, or ``False`` if an existing
+    file with completed or in-progress SME reviews was preserved untouched.
+    """
+    if preserve_completed and out_path.is_file():
+        existing_text = out_path.read_text(encoding="utf-8")
+        pending_count = existing_text.count("_Pending SME_")
+        # If any row has been reviewed by an SME (fewer pending markers than sampled rows),
+        # preserve human verdicts instead of wiping them on notebook re-runs.
+        if pending_count < len(samples):
+            print(
+                f"[STEP 6B] Preserving existing SME reviews in {out_path} "
+                f"(pending_rows={pending_count}/{len(samples)}; pass --overwrite-sme to reset)."
+            )
+            return False
+
     lines = [
         "# Supply Chain SME Spot-Check Audit (15-Pair Stratified Sample)",
         "",
@@ -303,6 +324,7 @@ def write_sme_spot_check_markdown(samples: list[dict[str, Any]], out_path: Path,
     lines.append("")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines), encoding="utf-8")
+    return True
 
 
 def plot_template_distribution(
@@ -375,6 +397,7 @@ def run_sft_audit(
     config: dict[str, Any],
     profile: str,
     repo_root: Path = Path("."),
+    overwrite_sme: bool = False,
 ) -> dict[str, Any]:
     """Execute Step 6B SFT compliance audit and export clean JSONL deliverables + evidence."""
     seed = int(config.get("seed", 42))
@@ -525,10 +548,15 @@ def run_sft_audit(
     template_png_path = evidence_dir / "sft_template_distribution.png"
     plot_template_distribution(shares_wh, shares_3gram, max_template_share, template_png_path)
 
-    # Export 15-pair SME spot-check Markdown review table (seed=42)
+    # Export 15-pair SME spot-check Markdown review table (seed=42), preserving completed reviews
     sme_samples = sample_sme_spot_check(clean_records, sample_size=spot_check_n, seed=seed)
     sme_md_path = evidence_dir / "sme_spot_check_audit.md"
-    write_sme_spot_check_markdown(sme_samples, sme_md_path, seed=seed)
+    write_sme_spot_check_markdown(
+        sme_samples,
+        sme_md_path,
+        seed=seed,
+        preserve_completed=not overwrite_sme,
+    )
 
     # Stratified 80/20 split and export clean deliverables
     train_recs, eval_recs = stratified_train_eval_split(
@@ -650,6 +678,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_CONFIG_PATH,
         help="Path to run_config.yaml.",
     )
+    parser.add_argument(
+        "--overwrite-sme",
+        action="store_true",
+        help="Reset evidence/sme_spot_check_audit.md even if SME reviews have been filled in.",
+    )
     return parser
 
 
@@ -657,7 +690,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     """CLI entrypoint for Step 6B."""
     args = build_parser().parse_args(argv)
     config = load_config(args.config)
-    run_sft_audit(config=config, profile=args.profile)
+    run_sft_audit(config=config, profile=args.profile, overwrite_sme=args.overwrite_sme)
 
 
 if __name__ == "__main__":
