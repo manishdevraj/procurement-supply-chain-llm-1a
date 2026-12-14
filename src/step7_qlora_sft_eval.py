@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import gc
 import inspect
 import io
 import json
@@ -193,8 +194,7 @@ def build_sft_config_kwargs(
         "per_device_train_batch_size": 1 if smoke_test else batch_size,
         "per_device_eval_batch_size": 1 if smoke_test else batch_size,
         "gradient_accumulation_steps": 1 if smoke_test else grad_accum,
-        "learning_rate": sft_lr,
-        "warmup_ratio": 0.05,
+        "learning_rate": sft_lr,        
         "lr_scheduler_type": "cosine",
         "optim": "adamw_torch" if smoke_test else optim,
         "bf16": use_bf16,
@@ -222,6 +222,11 @@ def build_sft_config_kwargs(
     if smoke_test and "eval_steps" in sig_params:
         raw["eval_steps"] = 1
 
+    if "warmup_ratio" in sig_params:
+        raw["warmup_ratio"] = 0.1
+    elif "warmup_steps" in sig_params:
+        raw["warmup_steps"] = 0.1
+    
     if smoke_test:
         if "use_cpu" in sig_params:
             raw["use_cpu"] = True
@@ -818,6 +823,12 @@ def run_step7_qlora_sft_eval(
     print(f"[STEP 7] Params JSON:   {params_path}")
     print(f"[STEP 7] Loss curve:    {loss_curve_path}")
     print(f"[STEP 7] 3-Stage eval:  {evidence_dir / 'three_stage_eval.json'}")
+
+    del trainer, peft_model, model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
     return qlora_params_payload, three_stage_payload
 
 

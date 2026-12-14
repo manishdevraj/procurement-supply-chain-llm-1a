@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import gc
 import math
 import sys
 import tempfile
@@ -126,7 +127,7 @@ def evaluate_model_token_weighted_ppl(
                 continue
 
             loss_sum = F.cross_entropy(
-                shift_logits.view(-1, shift_logits.size(-1)),
+                shift_logits.float().view(-1, shift_logits.size(-1)),
                 shift_labels.view(-1),
                 ignore_index=-100,
                 reduction="sum",
@@ -285,7 +286,7 @@ def run_step5_eval(
 
         tokenizer = AutoTokenizer.from_pretrained(ckpt_path, use_fast=True)
         base_model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=eval_dtype)
-        cpt_model = AutoModelForCausalLM.from_pretrained(ckpt_path, torch_dtype=eval_dtype)
+        cpt_model = None
 
         effective_model_name = model_name
         effective_ckpt_label = str(ckpt_path)
@@ -303,10 +304,13 @@ def run_step5_eval(
     # Free base model GPU memory before loading CPT onto GPU
     base_model.to("cpu")
     del base_model
+    gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
-    # Evaluate CPT model
+    # Load CPT model sequentially (saves CPU RAM) and evaluate
+    if cpt_model is None:
+        cpt_model = AutoModelForCausalLM.from_pretrained(ckpt_path, torch_dtype=eval_dtype)
     cpt_model.to(device_str)
     cpt_nll, cpt_ppl, cpt_eval_tokens = evaluate_model_token_weighted_ppl(
         cpt_model, eval_dataset, device_str=device_str
@@ -318,6 +322,12 @@ def run_step5_eval(
     cpt_benchmark_outputs = generate_greedy_responses(
         cpt_model, tokenizer, benchmark_prompts, device_str, bench_max_tokens, seed=seed
     )
+
+    cpt_model.to("cpu")
+    del cpt_model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     ppl_reduction_pct = compute_ppl_reduction_pct(base_ppl, cpt_ppl)
 

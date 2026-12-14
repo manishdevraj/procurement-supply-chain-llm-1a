@@ -12,6 +12,7 @@ and runs deterministic greedy decoding (``do_sample=False``, ``max_new_tokens=16
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import tempfile
 import time
@@ -293,7 +294,17 @@ def run_step3_audit_and_baseline(
     )
     print(f"[STEP 3] Architecture audit: {arch_path}")
     print(f"[STEP 3] Baseline outputs:   {baseline_path}")
+
+    import torch
+
+    model.to("cpu")
+    del model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
     return arch_audit, baseline_payload
+    
 
 
 def build_parser() -> argparse.ArgumentParser:

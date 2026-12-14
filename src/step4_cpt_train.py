@@ -16,6 +16,7 @@ import argparse
 import csv
 import inspect
 import json
+import gc
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -519,6 +520,10 @@ def run_cpt_training(
     # Filter kwargs cleanly across transformers 4.x and 5.x signatures
     sig_params = set(inspect.signature(TrainingArguments.__init__).parameters.keys())
     filtered_ta_kwargs = {k: v for k, v in ta_kwargs.items() if k in sig_params}
+    if "warmup_ratio" in sig_params:
+        filtered_ta_kwargs["warmup_ratio"] = 0.1
+    elif "warmup_steps" in sig_params:
+        filtered_ta_kwargs["warmup_steps"] = 0.1
     if smoke_test and "use_cpu" in sig_params:
         filtered_ta_kwargs["use_cpu"] = True
     elif smoke_test and "no_cuda" in sig_params:
@@ -590,6 +595,12 @@ def run_cpt_training(
     )
     print(f"[STEP 4] Saved checkpoint: {final_ckpt_dir}")
     print(f"[STEP 4] Loss CSV / Curve: {loss_csv_path} | {loss_curve_path}")
+
+    del trainer, model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
     return audit
 
 
