@@ -51,7 +51,14 @@ def select_training_precision(
         import torch as torch_mod
 
     if not force_cpu and torch_mod.cuda.is_available():
-        bf16_supported = bool(torch_mod.cuda.is_bf16_supported())
+        cap_fn = getattr(torch_mod.cuda, "get_device_capability", None)
+        has_ampere_plus = (cap_fn()[0] >= 8) if callable(cap_fn) else True
+        try:
+            bf16_supported = has_ampere_plus and bool(
+                torch_mod.cuda.is_bf16_supported(including_emulation=False)
+            )
+        except TypeError:
+            bf16_supported = has_ampere_plus and bool(torch_mod.cuda.is_bf16_supported())
         if bf16_supported:
             return torch_mod.bfloat16, "bfloat16", True, False
         return torch_mod.float16, "float16", False, True
@@ -94,12 +101,17 @@ def validate_initial_loss(
     )
 
 
-def apply_embedding_freeze(model: Any, freeze_embeddings: bool) -> dict[str, int]:
-    """Optionally freeze input/output embedding weights to prevent 16GB T4 OOM during FP16 CPT.
+def apply_embedding_freeze(
+    model: Any,
+    freeze_embeddings: bool,
+    freeze_bottom_layers: int = 0,
+    cast_frozen_dtype: Any | None = None,
+) -> dict[str, int]:
+    """Optionally freeze embeddings (and bottom layers on 15GB T4) to prevent FP16 CPT OOM.
 
-    Freezing the tied embedding table (~233M params on Qwen2.5-1.5B) saves ~1.4 GB of
-    FP32 gradient + optimizer state VRAM while keeping all transformer decoder layers
-    fully trainable and leaving the pretrained tokenizer vocabulary completely untouched.
+    Freezing tied embeddings (~233M params) and casting frozen tensors to ``fp16`` saves
+    ~2+ GB of FP32 weight/gradient/optimizer VRAM while keeping GradScaler happy (only
+    trainable params remain in FP32) and leaving the pretrained vocabulary untouched.
     """
     frozen_param_ids: set[int] = set()
     frozen_embedding_params = 0
@@ -114,8 +126,21 @@ def apply_embedding_freeze(model: Any, freeze_embeddings: bool) -> dict[str, int
                 if id(param) in frozen_param_ids:
                     continue
                 param.requires_grad = False
+                if cast_frozen_dtype is not None and hasattr(param, "data"):
+                    param.data = param.data.to(cast_frozen_dtype)
                 frozen_param_ids.add(id(param))
                 frozen_embedding_params += int(param.numel())
+
+    if freeze_bottom_layers > 0:
+        inner = getattr(model, "model", None)
+        layers = getattr(inner, "layers", None)
+        if layers is not None:
+            for layer in layers[:freeze_bottom_layers]:
+                for param in layer.parameters():
+                    param.requires_grad = False
+                    if cast_frozen_dtype is not None and hasattr(param, "data"):
+                        param.data = param.data.to(cast_frozen_dtype)
+                    frozen_param_ids.add(id(param))
 
     seen_ids: set[int] = set()
     total_params = 0
@@ -483,7 +508,16 @@ def run_cpt_training(
         check_initial_loss = True
         effective_model_name = model_name
 
-    param_stats = apply_embedding_freeze(model, freeze_embeddings=freeze_embeddings)
+    freeze_bottom_layers = int(
+        prof_cfg.get("cpt_freeze_bottom_layers", 4 if (use_fp16 and freeze_embeddings and not smoke_test) else 0)
+    )
+    cast_frozen_dtype = compute_dtype if (use_fp16 and not smoke_test) else None
+    param_stats = apply_embedding_freeze(
+        model,
+        freeze_embeddings=freeze_embeddings,
+        freeze_bottom_layers=freeze_bottom_layers,
+        cast_frozen_dtype=cast_frozen_dtype,
+    )
     if freeze_embeddings and grad_ckpt and hasattr(model, "enable_input_require_grads"):
         # Ensure checkpointed decoder layers still receive gradients when embed_tokens is frozen
         model.enable_input_require_grads()
@@ -542,6 +576,8 @@ def run_cpt_training(
     runtime_sec = round(time.perf_counter() - t0, 2)
 
     final_ckpt_dir.mkdir(parents=True, exist_ok=True)
+    if not smoke_test and compute_dtype is not None:
+        model.to(compute_dtype)
     model.save_pretrained(final_ckpt_dir)
     if tokenizer is not None:
         tokenizer.save_pretrained(final_ckpt_dir)
