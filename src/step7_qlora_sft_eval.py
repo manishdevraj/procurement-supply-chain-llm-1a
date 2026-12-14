@@ -68,7 +68,15 @@ def select_qlora_precision(
         import torch as torch_mod
 
     if not force_cpu and torch_mod.cuda.is_available():
-        if torch_mod.cuda.is_bf16_supported():
+        cap_fn = getattr(torch_mod.cuda, "get_device_capability", None)
+        has_ampere_plus = (cap_fn()[0] >= 8) if callable(cap_fn) else True
+        try:
+            native_bf16 = has_ampere_plus and bool(
+                torch_mod.cuda.is_bf16_supported(including_emulation=False)
+            )
+        except TypeError:
+            native_bf16 = has_ampere_plus and bool(torch_mod.cuda.is_bf16_supported())
+        if native_bf16:
             return torch_mod.bfloat16, "bfloat16", True, False, "cuda"
         return torch_mod.float16, "float16", False, True, "cuda"
 
@@ -696,6 +704,7 @@ def run_step7_qlora_sft_eval(
         model = AutoModelForCausalLM.from_pretrained(
             ckpt_dir,
             quantization_config=bnb_config,
+            torch_dtype=compute_dtype,
             device_map="auto",
         )
         model = prepare_model_for_kbit_training(model)

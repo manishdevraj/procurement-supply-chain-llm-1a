@@ -51,7 +51,14 @@ def select_training_precision(
         import torch as torch_mod
 
     if not force_cpu and torch_mod.cuda.is_available():
-        bf16_supported = bool(torch_mod.cuda.is_bf16_supported())
+        cap_fn = getattr(torch_mod.cuda, "get_device_capability", None)
+        has_ampere_plus = (cap_fn()[0] >= 8) if callable(cap_fn) else True
+        try:
+            bf16_supported = has_ampere_plus and bool(
+                torch_mod.cuda.is_bf16_supported(including_emulation=False)
+            )
+        except TypeError:
+            bf16_supported = has_ampere_plus and bool(torch_mod.cuda.is_bf16_supported())
         if bf16_supported:
             return torch_mod.bfloat16, "bfloat16", True, False
         return torch_mod.float16, "float16", False, True

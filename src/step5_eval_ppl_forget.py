@@ -55,7 +55,15 @@ def select_eval_dtype(
         import torch as torch_mod
 
     if not force_cpu and torch_mod.cuda.is_available():
-        if torch_mod.cuda.is_bf16_supported():
+        cap_fn = getattr(torch_mod.cuda, "get_device_capability", None)
+        has_ampere_plus = (cap_fn()[0] >= 8) if callable(cap_fn) else True
+        try:
+            native_bf16 = has_ampere_plus and bool(
+                torch_mod.cuda.is_bf16_supported(including_emulation=False)
+            )
+        except TypeError:
+            native_bf16 = has_ampere_plus and bool(torch_mod.cuda.is_bf16_supported())
+        if native_bf16:
             return torch_mod.bfloat16, "bfloat16", "cuda"
         return torch_mod.float16, "float16", "cuda"
 
