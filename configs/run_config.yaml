@@ -79,6 +79,7 @@ profiles:
     cpt_grad_accum: 16
     cpt_optim: "paged_adamw_8bit"
     gradient_checkpointing: true
+    cpt_freeze_embeddings: true
     adapter_label: "Adapter B (Balanced)"
     lora_r: 16
     lora_alpha: 32
@@ -98,6 +99,7 @@ profiles:
     cpt_grad_accum: 8
     cpt_optim: "adamw_torch"
     gradient_checkpointing: false
+    cpt_freeze_embeddings: false
     adapter_label: "Adapter C (High Capacity)"
     lora_r: 32
     lora_alpha: 32

@@ -93,6 +93,48 @@ def validate_initial_loss(
     )
 
 
+def apply_embedding_freeze(model: Any, freeze_embeddings: bool) -> dict[str, int]:
+    """Optionally freeze input/output embedding weights to prevent 16GB T4 OOM during FP16 CPT.
+
+    Freezing the tied embedding table (~233M params on Qwen2.5-1.5B) saves ~1.4 GB of
+    FP32 gradient + optimizer state VRAM while keeping all transformer decoder layers
+    fully trainable and leaving the pretrained tokenizer vocabulary completely untouched.
+    """
+    frozen_param_ids: set[int] = set()
+    frozen_embedding_params = 0
+
+    if freeze_embeddings:
+        for getter_name in ("get_input_embeddings", "get_output_embeddings"):
+            getter = getattr(model, getter_name, None)
+            module = getter() if callable(getter) else None
+            if module is None:
+                continue
+            for param in module.parameters():
+                if id(param) in frozen_param_ids:
+                    continue
+                param.requires_grad = False
+                frozen_param_ids.add(id(param))
+                frozen_embedding_params += int(param.numel())
+
+    seen_ids: set[int] = set()
+    total_params = 0
+    trainable_params = 0
+    for param in model.parameters():
+        if id(param) in seen_ids:
+            continue
+        seen_ids.add(id(param))
+        numel = int(param.numel())
+        total_params += numel
+        if param.requires_grad:
+            trainable_params += numel
+
+    return {
+        "total_params": total_params,
+        "trainable_params": trainable_params,
+        "frozen_embedding_params": frozen_embedding_params,
+    }
+
+
 class PackedParquetDataset:
     """PyTorch-compatible Dataset wrapping packed fixed-length sequences from Parquet or memory.
 
@@ -371,6 +413,7 @@ def run_cpt_training(
     cpt_grad_accum = int(prof_cfg["cpt_grad_accum"])
     cpt_optim = str(prof_cfg["cpt_optim"])
     grad_ckpt = bool(prof_cfg.get("gradient_checkpointing", False))
+    freeze_embeddings = bool(prof_cfg.get("cpt_freeze_embeddings", False))
 
     compute_dtype, dtype_name, use_bf16, use_fp16 = select_training_precision(
         torch_mod=torch, force_cpu=smoke_test
@@ -438,6 +481,11 @@ def run_cpt_training(
         logging_steps = 1
         check_initial_loss = True
         effective_model_name = model_name
+
+    param_stats = apply_embedding_freeze(model, freeze_embeddings=freeze_embeddings)
+    if freeze_embeddings and grad_ckpt and hasattr(model, "enable_input_require_grads"):
+        # Ensure checkpointed decoder layers still receive gradients when embed_tokens is frozen
+        model.enable_input_require_grads()
 
     evidence_dir.mkdir(parents=True, exist_ok=True)
     loss_csv_path = evidence_dir / "cpt_loss_log.csv"
@@ -513,6 +561,10 @@ def run_cpt_training(
         "model_load_dtype": load_dtype_name,
         "bf16_supported": use_bf16,
         "optim": effective_optim,
+        "cpt_freeze_embeddings": freeze_embeddings,
+        "total_params": param_stats["total_params"],
+        "trainable_params": param_stats["trainable_params"],
+        "frozen_embedding_params": param_stats["frozen_embedding_params"],
         "block_size": train_dataset.block_size,
         "cpt_lr": cpt_lr,
         "cpt_epochs": effective_epochs,

@@ -193,6 +193,8 @@ python src/step7_qlora_sft_eval.py     --profile "$PROFILE"
 
 ### Final Submission Export
 
+After executing all cells on GPU and completing the `[TEAM / SME INFERENCE REQUIRED]` markdown cells and `evidence/sme_spot_check_audit.md`, save the notebook and export a self-contained HTML copy (with all plots embedded):
+
 ```bash
-jupyter nbconvert --to html --execute notebooks/assignment_1a_variant6.ipynb
+jupyter nbconvert --to html --embed-images notebooks/Assignment_1A_Final.ipynb
 ```
