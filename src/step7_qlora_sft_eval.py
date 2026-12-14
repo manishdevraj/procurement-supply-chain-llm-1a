@@ -44,7 +44,8 @@ EVAL_MAX_NEW_TOKENS = 160
 
 CHATML_TEMPLATE = (
     "{% for message in messages %}"
-    "<|im_start|>{{ message['role'] }}\n{{ message['content'] }}<|im_end|>\n"
+    "<|im_start|>{{ message['role'] }}\n{{ message['content'] }}"
+    "{% if message['role'] == 'assistant' %}{{ eos_token }}{% endif %}<|im_end|>\n"
     "{% endfor %}"
     "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"
 )
@@ -109,12 +110,20 @@ def ensure_chatml_template(tokenizer: Any) -> tuple[Any, bool]:
     """Attach ChatML chat_template if unset while guaranteeing zero tokenizer vocabulary change."""
     vocab_before = len(tokenizer)
     attached = False
-    if not getattr(tokenizer, "chat_template", None):
+    if getattr(tokenizer, "chat_template", None) != CHATML_TEMPLATE:
         tokenizer.chat_template = CHATML_TEMPLATE
         attached = True
-    if getattr(tokenizer, "pad_token", None) is None and getattr(tokenizer, "eos_token", None) is not None:
-        # Point pad_token to existing eos_token without adding new vocabulary entries
-        tokenizer.pad_token = tokenizer.eos_token
+    # Avoid pad_token == eos_token masking out EOS stop loss when Qwen's existing <|fim_pad|> is available
+    cur_pad = getattr(tokenizer, "pad_token", None)
+    cur_eos = getattr(tokenizer, "eos_token", None)
+    if cur_pad is None or cur_pad == cur_eos:
+        convert_fn = getattr(tokenizer, "convert_tokens_to_ids", None)
+        unk_id = getattr(tokenizer, "unk_token_id", None)
+        fim_pad_id = convert_fn("<|fim_pad|>") if callable(convert_fn) else None
+        if isinstance(fim_pad_id, int) and fim_pad_id >= 0 and fim_pad_id != unk_id:
+            tokenizer.pad_token = "<|fim_pad|>"
+        elif cur_pad is None and cur_eos is not None:
+            tokenizer.pad_token = cur_eos
     vocab_after = len(tokenizer)
     assert vocab_after == vocab_before, (
         f"Gate 1 FAILED: tokenizer vocab changed from {vocab_before} to {vocab_after}!"
@@ -457,6 +466,7 @@ def run_chatml_greedy_eval(
                 **encoded,
                 max_new_tokens=max_new_tokens,
                 do_sample=False,
+                repetition_penalty=1.15,
                 pad_token_id=pad_id,
                 eos_token_id=eos_token_id,
                 use_cache=True,
@@ -726,7 +736,7 @@ def run_step7_qlora_sft_eval(
         sft_lr=sft_lr,
         max_seq_len=128 if smoke_test else block_size,
         batch_size=1 if profile == "t4_kaggle" else 4,
-        grad_accum=8 if profile == "t4_kaggle" else 4,
+        grad_accum=4 if profile == "t4_kaggle" else 4,
         use_bf16=use_bf16,
         use_fp16=use_fp16,
         optim="paged_adamw_8bit" if profile == "t4_kaggle" else "adamw_torch",
