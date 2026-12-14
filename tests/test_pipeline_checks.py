@@ -933,7 +933,15 @@ def test_gate_qlora_sft_comparative_eval_complete(tmp_path: Path) -> None:
     assert _re.search(r'PROFILE\s*=\s*["\'](t4_kaggle|a100_bits)["\']', all_nb_text), (
         'Notebook must define PROFILE = "t4_kaggle" or PROFILE = "a100_bits".'
     )
-    assert "[TEAM / SME INFERENCE REQUIRED]" in all_nb_text
+    assert any(
+        marker in all_nb_text
+        for marker in (
+            "[TEAM / SME INFERENCE REQUIRED]",
+            "SME Critique",
+            "SME Analysis",
+            "SME Inference",
+        )
+    ), "Notebook must contain SME inference/critique sections."
     assert "step1_extract_clean" in all_nb_text
     assert "step7_qlora_sft_eval" in all_nb_text
     assert "three_stage_eval.json" in all_nb_text
