@@ -351,6 +351,16 @@ def _matches_forbidden_pattern(rel_path: str) -> str | None:
     return None
 
 
+_IPYNB_BASE64_IMAGE_RE = re.compile(
+    r'^\s*"image/(?:png|jpeg|jpg|gif)"\s*:\s*"(?:iVBORw0KGgo|/9j/|R0lGOD)[A-Za-z0-9+/=\\n\s]+"?,?\s*$'
+)
+
+
+def _is_ipynb_base64_image_line(filename: str, line: str) -> bool:
+    """Return True if line is a base64-encoded PNG/JPEG/GIF payload in a Jupyter notebook."""
+    return filename.lower().endswith(".ipynb") and bool(_IPYNB_BASE64_IMAGE_RE.match(line))
+
+
 def scan_diff_for_secrets(full_diff: str) -> list[str]:
     """Scan added lines in a unified git diff for leaked secrets (redacting all matches)."""
     findings: list[str] = []
@@ -374,6 +384,8 @@ def scan_diff_for_secrets(full_diff: str) -> list[str]:
                 "tests/test_pipeline_checks.py",
                 ".env.example",
             }:
+                continue
+            if _is_ipynb_base64_image_line(current_file, added_text):
                 continue
             for pat_name, regex in SECRET_PATTERNS:
                 if regex.search(added_text):
@@ -403,6 +415,8 @@ def scan_tracked_files_for_secrets(repo_root: Path, tracked_files: list[str]) ->
         except OSError:
             continue
         for idx, line in enumerate(content.splitlines(), start=1):
+            if _is_ipynb_base64_image_line(rel, line):
+                continue
             for pat_name, regex in SECRET_PATTERNS:
                 if regex.search(line):
                     findings.append(f"{rel}:{idx} matched {pat_name} [REDACTED]")

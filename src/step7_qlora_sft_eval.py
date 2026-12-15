@@ -281,14 +281,24 @@ def build_sft_trainer(
 
 
 def capture_trainable_params_summary(peft_model: Any) -> dict[str, Any]:
-    """Capture print_trainable_parameters() output plus exact integer counts."""
+    """Capture print_trainable_parameters() output plus exact logical integer counts.
+
+    Under 4-bit bitsandbytes NF4 quantization, raw ``p.numel()`` counts packed ``uint8``
+    bytes (~half the logical weight count). Prefer PEFT's ``get_nb_trainable_parameters()``
+    when available so ``total_params`` and ``trainable_pct`` stay 100% consistent with
+    ``printed_summary``.
+    """
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         peft_model.print_trainable_parameters()
     printed_line = buf.getvalue().strip()
 
-    trainable_params = sum(int(p.numel()) for p in peft_model.parameters() if p.requires_grad)
-    total_params = sum(int(p.numel()) for p in peft_model.parameters())
+    nb_fn = getattr(peft_model, "get_nb_trainable_parameters", None)
+    if callable(nb_fn):
+        trainable_params, total_params = (int(x) for x in nb_fn())
+    else:
+        trainable_params = sum(int(p.numel()) for p in peft_model.parameters() if p.requires_grad)
+        total_params = sum(int(p.numel()) for p in peft_model.parameters())
     trainable_pct = (100.0 * trainable_params / total_params) if total_params > 0 else 0.0
     return {
         "printed_summary": printed_line,

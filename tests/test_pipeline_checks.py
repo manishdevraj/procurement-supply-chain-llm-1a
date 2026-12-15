@@ -920,6 +920,25 @@ def test_gate_qlora_sft_comparative_eval_complete(tmp_path: Path) -> None:
     except ImportError:
         pass
 
+    # 5b. Step 7 trainable param stats must prefer PEFT logical get_nb_trainable_parameters() over packed 4-bit numel()
+    class _Packed4BitMockPeft:
+        def print_trainable_parameters(self) -> None:
+            print("trainable params: 2,179,072 || all params: 1,545,893,376 || trainable%: 0.1410")
+
+        def get_nb_trainable_parameters(self) -> tuple[int, int]:
+            return (2_179_072, 1_545_893_376)
+
+        def parameters(self):  # packed uint8 bytes (~half of logical weights)
+            return [
+                SimpleNamespace(requires_grad=True, numel=lambda: 2_179_072),
+                SimpleNamespace(requires_grad=False, numel=lambda: 888_616_448),
+            ]
+
+    p_stats = step7.capture_trainable_params_summary(_Packed4BitMockPeft())
+    assert p_stats["trainable_params"] == 2_179_072
+    assert p_stats["total_params"] == 1_545_893_376
+    assert p_stats["trainable_pct"] == 0.141
+
     # 6. Master notebook JSON validity & required structure (works for BOTH t4_kaggle and a100_bits!)
     import re as _re
 
@@ -928,6 +947,8 @@ def test_gate_qlora_sft_comparative_eval_complete(tmp_path: Path) -> None:
     nb_data = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb_data["nbformat"] == 4
     assert isinstance(nb_data["cells"], list) and len(nb_data["cells"]) >= 15
+    all_nb_src = "\n".join("".join(c.get("source", [])) for c in nb_data["cells"])
+    assert "select_compute_dtype" in all_nb_src, "Notebook setup cell must use select_compute_dtype (native CC>=8.0 bf16 check)"
 
     all_nb_text = "\n".join("".join(c.get("source", [])) for c in nb_data["cells"])
     assert _re.search(r'PROFILE\s*=\s*["\'](t4_kaggle|a100_bits)["\']', all_nb_text), (
