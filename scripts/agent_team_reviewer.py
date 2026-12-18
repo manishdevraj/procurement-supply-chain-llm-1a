@@ -354,11 +354,19 @@ def _matches_forbidden_pattern(rel_path: str) -> str | None:
 _IPYNB_BASE64_IMAGE_RE = re.compile(
     r'^\s*"image/(?:png|jpeg|jpg|gif)"\s*:\s*"(?:iVBORw0KGgo|/9j/|R0lGOD)[A-Za-z0-9+/=\\n\s]+"?,?\s*$'
 )
+_HTML_BASE64_IMAGE_RE = re.compile(
+    r'^\s*<img\b[^>]*\bsrc="data:image/(?:png|jpeg|jpg|gif);base64,(?:iVBORw0KGgo|/9j/|R0lGOD)[A-Za-z0-9+/=\s]+(?:"\s*/?>)?\s*$'
+)
 
 
 def _is_ipynb_base64_image_line(filename: str, line: str) -> bool:
-    """Return True if line is a base64-encoded PNG/JPEG/GIF payload in a Jupyter notebook."""
-    return filename.lower().endswith(".ipynb") and bool(_IPYNB_BASE64_IMAGE_RE.match(line))
+    """Return True if line is a base64-encoded PNG/JPEG/GIF payload in a notebook or exported HTML."""
+    lower = filename.lower()
+    if lower.endswith(".ipynb"):
+        return bool(_IPYNB_BASE64_IMAGE_RE.match(line))
+    if lower.endswith(".html"):
+        return bool(_HTML_BASE64_IMAGE_RE.match(line))
+    return False
 
 
 def scan_diff_for_secrets(full_diff: str) -> list[str]:
