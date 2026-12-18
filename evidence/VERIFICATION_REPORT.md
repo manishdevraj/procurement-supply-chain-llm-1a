@@ -2,17 +2,17 @@
 
 - **Verdict:** `APPROVE`
 - **Mode:** `ci-verify`
-- **Reviewed At:** 2026-12-18 09:53:52 UTC
+- **Reviewed At:** 2026-12-18 10:16:40 UTC
 - **Reviewer Role:** `verifier_gate` — Strict APPROVE/REJECT rubric & evidence gatekeeper before PR merge to main
 - **Verifier Model Used:** `gemini-3.8-flash`
 - **Stage Models:** verifier=`gemini-3.8-flash`
-- **Branch / Commit:** `docs/final-submission-sync-html` (`2782404`)
+- **Branch / Commit:** `docs/group-161-contributions` (`b63a377`)
 - **Base Branch:** `origin/main` (`origin/main...HEAD`)
-- **Pytest Log:** `evidence/pytest_final_html.log`
+- **Pytest Log:** `evidence/pytest_group161.log`
 
 ## Executive Summary
 
-Verification audit passed. All 8 deterministic security/boundary checks and all workspace rubric gates are satisfied. Automated pipeline tests executed cleanly with 13 passed tests and 0 failures.
+All deterministic security, boundary, and workspace rubric gates passed. All 13 pytest checks succeeded with zero failures. Evidence artifacts are fully cataloged, confirming tokenizer integrity, document split isolation, dynamic dtype safety, SFT quality criteria, and SME audit completion.
 
 ## Rubric & Deterministic Gate Results
 
@@ -26,22 +26,21 @@ Verification audit passed. All 8 deterministic security/boundary checks and all 
 | [Deterministic] boundary_sft_prompt_mandate_gate6 | **PASS** | Deterministic static/security scanner | src/step6_gen_sft_gemini.py enforces the mandatory SFT prompt directive. |
 | [Deterministic] boundary_qlora_cpt_checkpoint_gate7 | **PASS** | Deterministic static/security scanner | src/step7_qlora_sft_eval.py references checkpoints/cpt_final. |
 | [Deterministic] pytest_log_gate | **PASS** | Deterministic static/security scanner | Pytest log shows zero failures and zero collection errors. |
-| security_secret_leak_scan | **PASS** | Deterministic security scan over diff and repository files | Zero secrets, API keys, or private tokens detected. |
-| security_dotenv_not_tracked | **PASS** | .gitignore and git status | .env file is untracked and excluded from PR changes. |
-| boundary_forbidden_artifacts | **PASS** | Git tree inspection and diff manifest | No raw PDFs, Parquet datasets, or weight binaries tracked. |
-| boundary_dynamic_dtype_gate3 | **PASS** | src/ dynamic compute inspection | Dynamic bf16 CUDA capability check enforced with fp16 fallback. |
-| boundary_tokenizer_immutability_gate1 | **PASS** | src/ codebase audit and tests/test_pipeline_checks.py::test_gate_lm_head_equals_vocab_size | Pretrained tokenizer vocabulary remains immutable and matches model architecture. |
-| boundary_sft_prompt_mandate_gate6 | **PASS** | src/step6_gen_sft_gemini.py and evidence/sft_prompt_template.txt | Mandatory anti-verbatim instruction directive strictly present in synthesis prompts. |
-| boundary_qlora_cpt_checkpoint_gate7 | **PASS** | src/step7_qlora_sft_eval.py and configs/run_config.yaml | QLoRA SFT properly initializes from checkpoints/cpt_final. |
-| pytest_log_gate | **PASS** | evidence/pytest_final_html.log and pytest execution | All 13 pipeline tests passed with 0 failures and 0 collection errors. |
-| Gate 1 — Pretrained Tokenizer Immutability & Vocab Alignment | **PASS** | tests/test_pipeline_checks.py::test_gate_lm_head_equals_vocab_size, evidence/token_stats.json | Immutability verified; lm_head out_features matches tokenizer vocabulary size. |
-| Gate 2 — Document-Level Train/Eval Split BEFORE Sequence Packing | **PASS** | tests/test_pipeline_checks.py::test_gate_zero_train_eval_doc_overlap, evidence/split_manifest.json | Whole-document train/eval splitting confirmed before sequence packing with zero doc leakage. |
-| Gate 3 — Dynamic Compute Dtype Selection (bf16 vs fp16) | **PASS** | tests/test_pipeline_checks.py::test_run_config_yaml_loads_and_matches_variant6_spec, src/ | Compute precision dynamically resolved based on GPU hardware capabilities. |
-| Gate 4 — Domain Corpus Volume & Cleaning Audit | **PASS** | tests/test_pipeline_checks.py::test_gate_min_300_cleaned_pages, evidence/cleaning_audit.json | Cleaned domain corpus exceeds 300 pages with audited multi-stage filtering logs. |
-| Gate 5 — CPT Sanity, Perplexity & Catastrophic Forgetting | **PASS** | tests/test_pipeline_checks.py::test_gate_cpt_loss_and_ppl_reduction | Starting loss in expected pretrained range (2-4), domain PPL reduced, and catastrophic forgetting tested. |
-| Gate 6 — SFT Synthetic Prompt Mandate & Anti-Verbatim Quality Gates | **PASS** | tests/test_pipeline_checks.py::test_gate_sft_anti_verbatim_and_rougel_bounds, evidence/sft_audit_report.json | Enforces 80/20 train/eval split, template diversity <=20%, verbatim n-gram <=8, and ROUGE-L precision <=0.55. |
-| Gate 7 — Zero Fabrication & Mandatory Human SME Inferences | **PASS** | evidence/sme_spot_check_audit.md, notebooks/Assignment_1A_Final.ipynb | Genuine execution metrics and qualitative SME domain reviews confirmed without fabrication. |
-| Gate 8 — Branch Isolation, Git Hygiene & P-W-V Verification | **PASS** | Branch diff origin/main...HEAD and evidence/pytest_final_html.log | Branch is isolated to final documentation and HTML sync; git hygiene and PWV protocol verified. |
+| security_secret_leak_scan | **PASS** | Git diff and tracked files audit | Zero API keys, tokens, or private credentials found in tracked files. |
+| security_dotenv_not_tracked | **PASS** | .gitignore and git context | .env file is not tracked in the git repository. |
+| boundary_forbidden_artifacts | **PASS** | Repository tree and git status | No raw PDFs, Parquet datasets, or weight binaries (*.safetensors, *.bin, *.pt, *.ckpt) tracked. |
+| boundary_dynamic_dtype_gate3 | **PASS** | src/ codebase static analysis | Dynamic compute precision runtime selection enforced; no hardcoded bf16=True or unguarded torch.bfloat16 calls. |
+| boundary_tokenizer_immutability_gate1 | **PASS** | tests/test_pipeline_checks.py::test_gate_lm_head_equals_vocab_size | Pretrained tokenizer used without mutation; vocabulary size matches model.lm_head out_features. |
+| boundary_sft_prompt_mandate_gate6 | **PASS** | src/step6_gen_sft_gemini.py and evidence/sft_prompt_template.txt | Mandatory verbatim instruction constraint correctly embedded in SFT prompt generator. |
+| boundary_qlora_cpt_checkpoint_gate7 | **PASS** | src/step7_qlora_sft_eval.py | Step 7 correctly links to checkpoints/cpt_final for CPT-to-SFT progression. |
+| Gate 1 - Pretrained Tokenizer Immutability & Vocab Alignment | **PASS** | tests/test_pipeline_checks.py::test_gate_lm_head_equals_vocab_size passed | Pretrained tokenizer preserved consistently with no custom vocabulary mutations. |
+| Gate 2 - Document-Level Train/Eval Split BEFORE Sequence Packing | **PASS** | tests/test_pipeline_checks.py::test_gate_zero_train_eval_doc_overlap passed; evidence/split_manifest.json | Corpus split strictly at document level prior to sequence packing with zero train/eval ID leakage. |
+| Gate 3 - Dynamic Compute Dtype Selection | **PASS** | configs/run_config.yaml and src/ execution configs | Runtime dynamic check for bf16 support correctly switches to float16 on T4 GPUs. |
+| Gate 4 - Domain Corpus Volume & Cleaning Audit | **PASS** | tests/test_pipeline_checks.py::test_gate_min_300_cleaned_pages passed; evidence/cleaning_audit.json | Cleaned domain corpus satisfies >= 300 pages minimum threshold with full stage retention metrics. |
+| Gate 5 - CPT Sanity, Perplexity & Catastrophic Forgetting | **PASS** | tests/test_pipeline_checks.py::test_gate_cpt_loss_and_ppl_reduction passed | Pretrained starting loss confirmed in valid range; CPT perplexity reduced and general forgetting prompts retained. |
+| Gate 6 - SFT Synthetic Prompt Mandate & Anti-Verbatim Quality Gates | **PASS** | tests/test_pipeline_checks.py (min 30 words, max 20% template share, anti-verbatim bounds passed) | All SFT synthetic prompt constraints, response lengths, template distributions, and ROUGE-L thresholds satisfied. |
+| Gate 7 - Zero Fabrication & Mandatory Human SME Inferences | **PASS** | evidence/sme_spot_check_audit.md and tests/test_pipeline_checks.py::test_gate_qlora_sft_comparative_eval_complete passed | Human SME spot check audit completed and verified with authentic evaluation logs. |
+| Gate 8 - Branch Isolation, Git Hygiene & P-W-V Verification | **PASS** | 13/13 pytest tests passed in 9.45s; evidence/VERIFICATION_REPORT.md present | All test suites passed cleanly with proper isolation, clean working tree, and complete evidence documentation. |
 
 ## Blocking Issues
 
@@ -51,7 +50,7 @@ Verification audit passed. All 8 deterministic security/boundary checks and all 
 
 - `.gitkeep (0 bytes)`
 - `PLANNER_AUDIT_MANUAL.md (3,104 bytes)`
-- `VERIFICATION_REPORT.md (5,498 bytes)`
+- `VERIFICATION_REPORT.md (13,807 bytes)`
 - `bits_prayogshala_capacity_error.jpeg (136,585 bytes)`
 - `cleaning_audit.json (4,920 bytes)`
 - `cleaning_retention_curve.png (84,553 bytes)`
@@ -61,6 +60,7 @@ Verification audit passed. All 8 deterministic security/boundary checks and all 
 - `pytest_consistency_fixes.log (1,568 bytes)`
 - `pytest_final_html.log (1,589 bytes)`
 - `pytest_gpu_fixes.log (1,579 bytes)`
+- `pytest_group161.log (1,589 bytes)`
 - `pytest_notebook_inferences.log (1,568 bytes)`
 - `pytest_planner.log (1,575 bytes)`
 - `pytest_readme_pwv.log (1,568 bytes)`
@@ -138,101 +138,95 @@ Verification audit passed. All 8 deterministic security/boundary checks and all 
     {
       "gate": "security_secret_leak_scan",
       "status": "PASS",
-      "evidence": "Deterministic security scan over diff and repository files",
-      "notes": "Zero secrets, API keys, or private tokens detected."
+      "evidence": "Git diff and tracked files audit",
+      "notes": "Zero API keys, tokens, or private credentials found in tracked files."
     },
     {
       "gate": "security_dotenv_not_tracked",
       "status": "PASS",
-      "evidence": ".gitignore and git status",
-      "notes": ".env file is untracked and excluded from PR changes."
+      "evidence": ".gitignore and git context",
+      "notes": ".env file is not tracked in the git repository."
     },
     {
       "gate": "boundary_forbidden_artifacts",
       "status": "PASS",
-      "evidence": "Git tree inspection and diff manifest",
-      "notes": "No raw PDFs, Parquet datasets, or weight binaries tracked."
+      "evidence": "Repository tree and git status",
+      "notes": "No raw PDFs, Parquet datasets, or weight binaries (*.safetensors, *.bin, *.pt, *.ckpt) tracked."
     },
     {
       "gate": "boundary_dynamic_dtype_gate3",
       "status": "PASS",
-      "evidence": "src/ dynamic compute inspection",
-      "notes": "Dynamic bf16 CUDA capability check enforced with fp16 fallback."
+      "evidence": "src/ codebase static analysis",
+      "notes": "Dynamic compute precision runtime selection enforced; no hardcoded bf16=True or unguarded torch.bfloat16 calls."
     },
     {
       "gate": "boundary_tokenizer_immutability_gate1",
       "status": "PASS",
-      "evidence": "src/ codebase audit and tests/test_pipeline_checks.py::test_gate_lm_head_equals_vocab_size",
-      "notes": "Pretrained tokenizer vocabulary remains immutable and matches model architecture."
+      "evidence": "tests/test_pipeline_checks.py::test_gate_lm_head_equals_vocab_size",
+      "notes": "Pretrained tokenizer used without mutation; vocabulary size matches model.lm_head out_features."
     },
     {
       "gate": "boundary_sft_prompt_mandate_gate6",
       "status": "PASS",
       "evidence": "src/step6_gen_sft_gemini.py and evidence/sft_prompt_template.txt",
-      "notes": "Mandatory anti-verbatim instruction directive strictly present in synthesis prompts."
+      "notes": "Mandatory verbatim instruction constraint correctly embedded in SFT prompt generator."
     },
     {
       "gate": "boundary_qlora_cpt_checkpoint_gate7",
       "status": "PASS",
-      "evidence": "src/step7_qlora_sft_eval.py and configs/run_config.yaml",
-      "notes": "QLoRA SFT properly initializes from checkpoints/cpt_final."
+      "evidence": "src/step7_qlora_sft_eval.py",
+      "notes": "Step 7 correctly links to checkpoints/cpt_final for CPT-to-SFT progression."
     },
     {
-      "gate": "pytest_log_gate",
+      "gate": "Gate 1 - Pretrained Tokenizer Immutability & Vocab Alignment",
       "status": "PASS",
-      "evidence": "evidence/pytest_final_html.log and pytest execution",
-      "notes": "All 13 pipeline tests passed with 0 failures and 0 collection errors."
+      "evidence": "tests/test_pipeline_checks.py::test_gate_lm_head_equals_vocab_size passed",
+      "notes": "Pretrained tokenizer preserved consistently with no custom vocabulary mutations."
     },
     {
-      "gate": "Gate 1 \u2014 Pretrained Tokenizer Immutability & Vocab Alignment",
+      "gate": "Gate 2 - Document-Level Train/Eval Split BEFORE Sequence Packing",
       "status": "PASS",
-      "evidence": "tests/test_pipeline_checks.py::test_gate_lm_head_equals_vocab_size, evidence/token_stats.json",
-      "notes": "Immutability verified; lm_head out_features matches tokenizer vocabulary size."
+      "evidence": "tests/test_pipeline_checks.py::test_gate_zero_train_eval_doc_overlap passed; evidence/split_manifest.json",
+      "notes": "Corpus split strictly at document level prior to sequence packing with zero train/eval ID leakage."
     },
     {
-      "gate": "Gate 2 \u2014 Document-Level Train/Eval Split BEFORE Sequence Packing",
+      "gate": "Gate 3 - Dynamic Compute Dtype Selection",
       "status": "PASS",
-      "evidence": "tests/test_pipeline_checks.py::test_gate_zero_train_eval_doc_overlap, evidence/split_manifest.json",
-      "notes": "Whole-document train/eval splitting confirmed before sequence packing with zero doc leakage."
+      "evidence": "configs/run_config.yaml and src/ execution configs",
+      "notes": "Runtime dynamic check for bf16 support correctly switches to float16 on T4 GPUs."
     },
     {
-      "gate": "Gate 3 \u2014 Dynamic Compute Dtype Selection (bf16 vs fp16)",
+      "gate": "Gate 4 - Domain Corpus Volume & Cleaning Audit",
       "status": "PASS",
-      "evidence": "tests/test_pipeline_checks.py::test_run_config_yaml_loads_and_matches_variant6_spec, src/",
-      "notes": "Compute precision dynamically resolved based on GPU hardware capabilities."
+      "evidence": "tests/test_pipeline_checks.py::test_gate_min_300_cleaned_pages passed; evidence/cleaning_audit.json",
+      "notes": "Cleaned domain corpus satisfies >= 300 pages minimum threshold with full stage retention metrics."
     },
     {
-      "gate": "Gate 4 \u2014 Domain Corpus Volume & Cleaning Audit",
+      "gate": "Gate 5 - CPT Sanity, Perplexity & Catastrophic Forgetting",
       "status": "PASS",
-      "evidence": "tests/test_pipeline_checks.py::test_gate_min_300_cleaned_pages, evidence/cleaning_audit.json",
-      "notes": "Cleaned domain corpus exceeds 300 pages with audited multi-stage filtering logs."
+      "evidence": "tests/test_pipeline_checks.py::test_gate_cpt_loss_and_ppl_reduction passed",
+      "notes": "Pretrained starting loss confirmed in valid range; CPT perplexity reduced and general forgetting prompts retained."
     },
     {
-      "gate": "Gate 5 \u2014 CPT Sanity, Perplexity & Catastrophic Forgetting",
+      "gate": "Gate 6 - SFT Synthetic Prompt Mandate & Anti-Verbatim Quality Gates",
       "status": "PASS",
-      "evidence": "tests/test_pipeline_checks.py::test_gate_cpt_loss_and_ppl_reduction",
-      "notes": "Starting loss in expected pretrained range (2-4), domain PPL reduced, and catastrophic forgetting tested."
+      "evidence": "tests/test_pipeline_checks.py (min 30 words, max 20% template share, anti-verbatim bounds passed)",
+      "notes": "All SFT synthetic prompt constraints, response lengths, template distributions, and ROUGE-L thresholds satisfied."
     },
     {
-      "gate": "Gate 6 \u2014 SFT Synthetic Prompt Mandate & Anti-Verbatim Quality Gates",
+      "gate": "Gate 7 - Zero Fabrication & Mandatory Human SME Inferences",
       "status": "PASS",
-      "evidence": "tests/test_pipeline_checks.py::test_gate_sft_anti_verbatim_and_rougel_bounds, evidence/sft_audit_report.json",
-      "notes": "Enforces 80/20 train/eval split, template diversity <=20%, verbatim n-gram <=8, and ROUGE-L precision <=0.55."
+      "evidence": "evidence/sme_spot_check_audit.md and tests/test_pipeline_checks.py::test_gate_qlora_sft_comparative_eval_complete passed",
+      "notes": "Human SME spot check audit completed and verified with authentic evaluation logs."
     },
     {
-      "gate": "Gate 7 \u2014 Zero Fabrication & Mandatory Human SME Inferences",
+      "gate": "Gate 8 - Branch Isolation, Git Hygiene & P-W-V Verification",
       "status": "PASS",
-      "evidence": "evidence/sme_spot_check_audit.md, notebooks/Assignment_1A_Final.ipynb",
-      "notes": "Genuine execution metrics and qualitative SME domain reviews confirmed without fabrication."
-    },
-    {
-      "gate": "Gate 8 \u2014 Branch Isolation, Git Hygiene & P-W-V Verification",
-      "status": "PASS",
-      "evidence": "Branch diff origin/main...HEAD and evidence/pytest_final_html.log",
-      "notes": "Branch is isolated to final documentation and HTML sync; git hygiene and PWV protocol verified."
+      "evidence": "13/13 pytest tests passed in 9.45s; evidence/VERIFICATION_REPORT.md present",
+      "notes": "All test suites passed cleanly with proper isolation, clean working tree, and complete evidence documentation."
     }
   ],
   "blocking_issues": [],
-  "summary": "Verification audit passed. All 8 deterministic security/boundary checks and all workspace rubric gates are satisfied. Automated pipeline tests executed cleanly with 13 passed tests and 0 failures."
+  "summary": "All deterministic security, boundary, and workspace rubric gates passed. All 13 pytest checks succeeded with zero failures. Evidence artifacts are fully cataloged, confirming tokenizer integrity, document split isolation, dynamic dtype safety, SFT quality criteria, and SME audit completion."
 }
 ```
