@@ -76,21 +76,41 @@ pytest tests/test_pipeline_checks.py -v
 
 ## Planner–Worker–Verifier (`/runworkflow`) Process
 
-All implementation follows `.agent/workflows/runworkflow.md` and `.agent/rules/assignment_gates.md`:
+All implementation follows `.agent/workflows/runworkflow.md` and `.agent/rules/assignment_gates.md`. Plan and Architecture are locked in Stage 1 before any training code is written, every milestone is built on an isolated `feat/*` branch in Stage 2, and nothing merges into `main` without passing **8 deterministic local gates + `pytest` + the Gemini Verifier** both locally and in GitHub Actions CI.
 
-1. **Stage 1 — Planner:** Reads `.agent/rules/assignment_gates.md` and `configs/run_config.yaml`, then writes/updates `PLAN.md` with exact schemas, step contracts, and Worker acceptance criteria.
-2. **Stage 2 — Worker:** Checks out an isolated feature branch (`git checkout -b feat/<step>`), implements only assigned modules + enables corresponding tests in `tests/test_pipeline_checks.py`, runs `pytest`, and saves genuine execution artifacts to `evidence/`.
-3. **Stage 3 — Verifier:** Runs automated pytest checks and the Google AI Studio P-W-V PR reviewer (which always executes deterministic secret/boundary checks before Gemini) before merging any PR to `main`:
-   ```bash
-   pytest tests/test_pipeline_checks.py -v | tee evidence/pytest_latest.log
+```mermaid
+flowchart LR
+    P["1. Plan & Architect<br/>PLAN.md + 8 Gates<br/>run_config.yaml + agent_models.yaml"]
+    W["2. Work (Isolated feat/* Branches)<br/>W1: Corpus (Steps 1-2)<br/>W2: CPT (Steps 3-5)<br/>W3: SFT Data (Part B1)<br/>W4: QLoRA + Notebook (Parts B2-B3)"]
+    V["3. Verify (Local Gate)<br/>pytest (13 tests)<br/>8 Deterministic Checks<br/>Gemini Verifier (temp=0.0)"]
+    CI["4. GitHub Actions CI & Merge<br/>.github/workflows/pr_verifier.yml<br/>PR Comment + Artifact<br/>Merge to main"]
 
-   # Fast CI audit (deterministic security/boundary checks + VERIFIER_MODEL)
-   python scripts/agent_team_reviewer.py --mode ci-verify --base main --pytest-log evidence/pytest_latest.log
+    P --> W --> V
+    V -- "APPROVE (exit 0)" --> CI
+    V -- "REJECT (exit 1): fix on feat/*" --> W
+```
 
-   # Full 3-stage audit (PLANNER_MODEL -> WORKER_MODEL -> VERIFIER_MODEL + deterministic checks)
-   python scripts/agent_team_reviewer.py --mode full --base main --pytest-log evidence/pytest_latest.log
-   ```
-   Review `evidence/VERIFICATION_REPORT.md` — PRs merge only on `APPROVE` (exit code `0`).
+### Stage-by-Stage Architecture & Model Routing
+
+| Stage | Owner & Model Routing (`configs/agent_models.yaml`) | Key Files & Artifacts | Enforced Controls & Exit Criteria |
+| :--- | :--- | :--- | :--- |
+| **1. Plan & Architect** | `planner_audit`: `gemini-3.8-flash` → fallback `gemini-3.5-flash-lite` | `.agent/rules/assignment_gates.md`, `.agent/workflows/runworkflow.md`, `configs/run_config.yaml`, `PLAN.md` | Locks hardware profiles (`t4_kaggle`, `a100_bits`), rubric thresholds, `evidence/` JSON/CSV schemas, and 1-to-1 Worker branch scopes. Zero training code written here. |
+| **2. Work** | `worker_diff_check`: `gemini-4-hydrogen` → fallback `gemini-3.5-flash-lite` | `feat/corpus-curation` (`step1`–`2`), `feat/cpt-pipeline` (`step3`–`5`), `feat/sft-dataset-audit` (`step6`–`6b`), `feat/qlora-eval` (`step7` + `Assignment_1A_Final.ipynb`) | Implements only scoped `src/` modules with lazy ML imports (fast CPU CI), un-skips matching tests in `tests/test_pipeline_checks.py`, and writes real `evidence/` logs. Never loosens thresholds or stages `.env`/PDFs/Parquets/weights. |
+| **3. Verify** | `verifier_gate`: `gemini-3.8-flash` → fallback `gemini-3.5-flash-lite` (`temp=0.0`) | `scripts/agent_team_reviewer.py`, `tests/test_pipeline_checks.py`, `evidence/VERIFICATION_REPORT.md`, `evidence/pytest_*.log` | Always runs **8 deterministic checks** first: (1) secret-leak scan, (2) no tracked `.env`, (3) no forbidden binaries/PDFs/Parquets, (4) dynamic `bf16`/`fp16` (Gate 3), (5) immutable vocab (Gate 1), (6) verbatim SFT prompt (Gate 6), (7) QLoRA CPT checkpoint lineage (Gate 7), and (8) `pytest_log_gate`. Exits `0` (`APPROVE`) or `1` (`REJECT` ↺ Worker). |
+| **4. CI & Merge Gate** | GitHub Actions (`P-W-V PR Verifier`) | `.github/workflows/pr_verifier.yml`, artifact `pwv-verification-report`, PR comment `<!-- pwv-pr-verifier-report -->` | Triggers on every PR to `main`, installs lightweight deps (`pytest`, `pyyaml`, `pydantic`, `google-genai`), runs `pytest` + reviewer (falling back to `--deterministic-only` on fork PRs without `GEMINI_API_KEY`), posts verdict to PR, and blocks merge on any non-zero exit. |
+
+### Local Stage 3 Verification Commands
+
+```bash
+pytest tests/test_pipeline_checks.py -v | tee evidence/pytest_latest.log
+
+# Fast CI audit (8 deterministic security/boundary checks + VERIFIER_MODEL)
+python scripts/agent_team_reviewer.py --mode ci-verify --base main --pytest-log evidence/pytest_latest.log
+
+# Full 3-stage audit (PLANNER_MODEL -> WORKER_MODEL -> VERIFIER_MODEL + deterministic checks)
+python scripts/agent_team_reviewer.py --mode full --base main --pytest-log evidence/pytest_latest.log
+```
+Review `evidence/VERIFICATION_REPORT.md` — PRs merge only on `APPROVE` (exit code `0`).
 
 ---
 
