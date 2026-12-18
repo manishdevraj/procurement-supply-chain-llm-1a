@@ -19,4 +19,4 @@ tests/test_pipeline_checks.py::test_gate_sft_max_20_percent_template_share PASSE
 tests/test_pipeline_checks.py::test_gate_sft_anti_verbatim_and_rougel_bounds PASSED [ 92%]
 tests/test_pipeline_checks.py::test_gate_qlora_sft_comparative_eval_complete PASSED [100%]
 
-============================= 13 passed in 19.99s ==============================
+============================= 13 passed in 22.68s ==============================
